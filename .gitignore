@@ -1,0 +1,22 @@
+# Dependencies & build outputs
+**/node_modules/
+**/dist/
+
+# Local SQLite database & runtime files
+server/data/
+*.db
+*.db-shm
+*.db-wal
+
+# Personal secrets & local configs
+.env
+.env.*
+watcher/config.json
+
+# Downloaded template reference folder (keep repo clean)
+metis-v1.0.0/
+
+# Logs & OS artifacts
+*.log
+.DS_Store
+Thumbs.db

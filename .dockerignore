@@ -1,0 +1,11 @@
+metis-v1.0.0
+watcher
+deploy
+Jenkinsfile
+**/node_modules
+**/dist
+server/data
+server/tests
+*.log
+.env
+.git

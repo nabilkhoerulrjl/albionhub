@@ -1,0 +1,28 @@
+name: albionhub
+
+services:
+  albionhub:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: albionhub
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=production
+      - PORT=3001
+      - DB_PATH=/app/data/albionhub.db
+      - STATIC_DIR=/app/public
+    ports:
+      - "8080:3001"
+    volumes:
+      - albionhub_data:/app/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3001/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  albionhub_data:
+    name: albionhub_data
