@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { GoldChart } from '../components/GoldChart';
+import { GoldSeoFaqSection } from '../components/GoldSeoFaqSection';
 import { GoldTickerHeader } from '../components/GoldTickerHeader';
 import { PriceAlertsPanel } from '../components/PriceAlertsPanel';
 import { ProfitCalculatorCard } from '../components/ProfitCalculatorCard';
@@ -409,6 +410,8 @@ export function GoldMarketPage({
           )}
         </div>
       </div>
+
+      <GoldSeoFaqSection />
 
       <QuickUpdateModal
         open={agentModalOpen}

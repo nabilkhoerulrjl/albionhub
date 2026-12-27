@@ -62,9 +62,9 @@ $border-color: $gray-200;
   --surface-panel: #{$gray-900};
   --surface-sunken: #{$gray-800};
   --ink-primary: #{$gray-50};
-  --ink-secondary: #{$gray-300};
-  --ink-muted: #{$gray-400};
-  --hairline: #{$gray-800};
+  --ink-secondary: #cbd5e1;
+  --ink-muted: #94a3b8;
+  --hairline: #334155;
   --bullish: #22c55e;
   --bullish-soft: rgba(34, 197, 94, 0.14);
   --bearish: #ef4444;
@@ -73,8 +73,39 @@ $border-color: $gray-200;
   --gold-soft: rgba(245, 158, 11, 0.14);
   --bs-body-bg: var(--surface-app);
   --bs-body-color: var(--ink-primary);
-  --bs-secondary-color: var(--ink-secondary);
+  --bs-secondary-color: #94a3b8;
   --bs-border-color: var(--hairline);
+
+  // Higher contrast for secondary outline buttons (SMA 7D/14D/30D, Refresh, etc.)
+  .btn-outline-secondary {
+    color: #cbd5e1;
+    border-color: #475569;
+
+    &:hover,
+    &:focus-visible {
+      color: #f8fafc;
+      background-color: #334155;
+      border-color: #64748b;
+    }
+  }
+
+  // Clearer readability for secondary badges (timestamp, Neutral vs 30D Avg, Avg Trade Price)
+  .badge.text-body-secondary {
+    color: #cbd5e1 !important;
+    border-color: #475569 !important;
+  }
+}
+
+.soon-nav-item {
+  color: var(--ink-muted) !important;
+  opacity: 0.78;
+  cursor: pointer;
+
+  &:hover {
+    opacity: 1;
+    color: var(--ink-secondary) !important;
+    background-color: var(--surface-sunken);
+  }
 }
 
 html,

@@ -3,13 +3,107 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>AlbionHub — Albion Online Economy & Gold Market</title>
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>AlbionHub — Live Albion Online Gold Price, Market Tracker &amp; Economy Suite</title>
     <meta
       name="description"
-      content="AlbionHub — All-in-one Albion Online companion suite featuring real-time Stockbit-style Gold Market charts."
+      content="Track real-time Albion Online Gold to Silver exchange rates across Asia (East), Americas (West), and Europe servers. Includes interactive TradingView-style charts, P&amp;L calculator, and upcoming Albion market tools."
     />
+    <meta name="robots" content="index, follow" />
     <meta name="theme-color" content="#2563eb" />
+    <link rel="canonical" href="https://albionhub.qwerty.ai.id/" />
+
+    <!-- Favicon (scalable SVG >= 48x48 for Google Search & modern browsers) -->
+    <link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/favicon.svg" />
+
+    <!-- Open Graph (Discord / Reddit / Social Embed) -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="AlbionHub" />
+    <meta property="og:url" content="https://albionhub.qwerty.ai.id/" />
+    <meta
+      property="og:title"
+      content="AlbionHub — Live Albion Online Gold Price, Market Tracker &amp; Economy Suite"
+    />
+    <meta
+      property="og:description"
+      content="Track real-time Albion Online Gold to Silver exchange rates across Asia (East), Americas (West), and Europe servers. Includes interactive TradingView-style charts, P&amp;L calculator, and upcoming Albion market tools."
+    />
+    <meta property="og:image" content="https://albionhub.qwerty.ai.id/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta
+      name="twitter:title"
+      content="AlbionHub — Live Albion Online Gold Price, Market Tracker &amp; Economy Suite"
+    />
+    <meta
+      name="twitter:description"
+      content="Track real-time Albion Online Gold to Silver exchange rates across Asia (East), Americas (West), and Europe servers with interactive charts and P&amp;L tools."
+    />
+    <meta name="twitter:image" content="https://albionhub.qwerty.ai.id/og-image.png" />
+
+    <!-- Structured Data (JSON-LD: WebApplication + FAQPage) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebApplication",
+            "name": "AlbionHub",
+            "alternateName": "AlbionHub Economy Suite",
+            "url": "https://albionhub.qwerty.ai.id/",
+            "applicationCategory": "GameApplication",
+            "operatingSystem": "Web",
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD"
+            },
+            "description": "Live Albion Online Gold Market tracker, historical Gold to Silver exchange charts, profit & loss calculator, trade journal, and 24/7 Discord price alerts across Asia (East), Americas (West), and Europe servers."
+          },
+          {
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "What is AlbionHub Economy Suite?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "AlbionHub Economy Suite is a web-based Albion Online market companion designed like a modern trading terminal. It provides long-term Albion Online Gold price history beyond the in-game 4-week limit, interactive Baseline/Candlestick/Area charts with SMA 7D/14D/30D overlays, a Gold Profit & Loss calculator, a personal Trade Journal, and 24/7 Discord price alerts."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How are Albion Online Gold prices (Buy Ask & Sell Bid) tracked across Asia, Americas, and Europe?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "AlbionHub archives hourly Gold to Silver exchange averages from the Albion Online Data Project (AODP) across Asia (East), Americas (West), and Europe servers. Estimated Buy Gold (Ask) and Sell Gold (Bid) rates are automatically calculated from the latest AODP average using each server's calibrated in-game spread."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How to use the Gold Profit & Loss (P&L) Calculator?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Enter the Gold Amount you plan to buy, click Use Buy Ask to load the current buy rate (or enter your own entry price), and choose a Target Sell price or quick +3%, +5%, or +10% preset. AlbionHub immediately calculates Capital Required, Break-Even Sell price, Estimated Net Profit/Loss, and ROI %, and lets you log the buy straight into your Trade Journal."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "What upcoming Albion Market tools are planned (Market Items, Refining, Crafting, Black Market & Transport)?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Following the Gold Market module, AlbionHub Economy Suite is expanding with Market Items cross-city price comparisons, a Refining profit calculator with Return Rate and Focus support, a Crafting margin & journal optimizer, and Black Market & Transport arbitrage tools for Caerleon runs."
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
+
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

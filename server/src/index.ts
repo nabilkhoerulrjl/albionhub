@@ -45,6 +45,31 @@ app.use('/api/agent', agentRouter);
 
 // Serve built frontend SPA directly when running in single-container production mode
 if (STATIC_DIR && fs.existsSync(STATIC_DIR)) {
+  // Explicit SEO static routes with strict Content-Type headers (never fall through to SPA)
+  app.get('/robots.txt', (_req, res) => {
+    const filePath = path.join(STATIC_DIR, 'robots.txt');
+    if (fs.existsSync(filePath)) {
+      res.type('text/plain; charset=utf-8').sendFile(filePath);
+      return;
+    }
+    res
+      .type('text/plain; charset=utf-8')
+      .send('User-agent: *\nAllow: /\n\nSitemap: https://albionhub.qwerty.ai.id/sitemap.xml\n');
+  });
+
+  app.get('/sitemap.xml', (_req, res) => {
+    const filePath = path.join(STATIC_DIR, 'sitemap.xml');
+    if (fs.existsSync(filePath)) {
+      res.type('application/xml; charset=utf-8').sendFile(filePath);
+      return;
+    }
+    res
+      .type('application/xml; charset=utf-8')
+      .send(
+        '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url>\n    <loc>https://albionhub.qwerty.ai.id/</loc>\n    <lastmod>2026-12-27</lastmod>\n    <changefreq>daily</changefreq>\n    <priority>1.0</priority>\n  </url>\n</urlset>\n'
+      );
+  });
+
   app.use(
     express.static(STATIC_DIR, {
       maxAge: '7d',

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   SERVER_OPTIONS,
   type AlbionServerId,
@@ -31,6 +31,22 @@ export function AppLayout({
   children,
 }: AppLayoutProps) {
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [soonToast, setSoonToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const showComingSoon = (moduleName: string) => {
+    setSoonToast(`${moduleName}: Coming soon — currently in development`);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setSoonToast(null);
+    }, 2600);
+  };
 
   return (
     <div className="admin-wrapper">
@@ -154,38 +170,58 @@ export function AppLayout({
               <i className="bi bi-coin text-warning" />
               <span>Gold Market</span>
             </a>
-            <span className="nav-link disabled" title="Planned module">
+            <button
+              type="button"
+              className="nav-link soon-nav-item w-100 border-0 bg-transparent text-start"
+              title="Coming soon — currently in development"
+              onClick={() => showComingSoon('Market Items')}
+            >
               <i className="bi bi-shop" />
               <span>Market Items</span>
               <span className="badge text-bg-secondary ms-auto" style={{ fontSize: '0.65rem' }}>
                 Soon
               </span>
-            </span>
+            </button>
           </nav>
 
           <div className="sidebar-section-label mt-3">Production</div>
           <nav className="nav flex-column gap-1">
-            <span className="nav-link disabled" title="Planned module">
+            <button
+              type="button"
+              className="nav-link soon-nav-item w-100 border-0 bg-transparent text-start"
+              title="Coming soon — currently in development"
+              onClick={() => showComingSoon('Refining')}
+            >
               <i className="bi bi-layers" />
               <span>Refining</span>
               <span className="badge text-bg-secondary ms-auto" style={{ fontSize: '0.65rem' }}>
                 Soon
               </span>
-            </span>
-            <span className="nav-link disabled" title="Planned module">
+            </button>
+            <button
+              type="button"
+              className="nav-link soon-nav-item w-100 border-0 bg-transparent text-start"
+              title="Coming soon — currently in development"
+              onClick={() => showComingSoon('Crafting')}
+            >
               <i className="bi bi-hammer" />
               <span>Crafting</span>
               <span className="badge text-bg-secondary ms-auto" style={{ fontSize: '0.65rem' }}>
                 Soon
               </span>
-            </span>
-            <span className="nav-link disabled" title="Planned module">
+            </button>
+            <button
+              type="button"
+              className="nav-link soon-nav-item w-100 border-0 bg-transparent text-start"
+              title="Coming soon — currently in development"
+              onClick={() => showComingSoon('Black Market & Transport')}
+            >
               <i className="bi bi-truck" />
-              <span>Black Market & Transport</span>
+              <span>Black Market &amp; Transport</span>
               <span className="badge text-bg-secondary ms-auto" style={{ fontSize: '0.65rem' }}>
                 Soon
               </span>
-            </span>
+            </button>
           </nav>
 
           <div className="mt-auto pt-3 border-top" style={{ borderColor: 'var(--hairline)' }}>
@@ -206,6 +242,24 @@ export function AppLayout({
         {/* Main Workspace */}
         <main className="admin-main">{children}</main>
       </div>
+
+      {soonToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="position-fixed bottom-0 end-0 m-3 px-3 py-2 rounded-2 border shadow-lg d-flex align-items-center gap-2"
+          style={{
+            zIndex: 1080,
+            backgroundColor: 'var(--surface-panel)',
+            borderColor: 'var(--hairline)',
+            color: 'var(--ink-primary)',
+            fontSize: '0.82rem',
+          }}
+        >
+          <i className="bi bi-clock-history text-primary" />
+          <span>{soonToast}</span>
+        </div>
+      )}
     </div>
   );
 }
