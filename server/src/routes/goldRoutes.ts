@@ -252,6 +252,45 @@ goldRouter.post('/alerts', requireAuth, (req, res) => {
   res.status(201).json({ alert });
 });
 
+goldRouter.patch('/alerts/:id', requireAuth, (req, res) => {
+  const direction = req.body?.direction as AlertDirection;
+  const targetPrice = Number(req.body?.targetPrice);
+  const note = typeof req.body?.note === 'string' ? req.body.note.slice(0, 120) : null;
+  const hasWebhookField = Object.prototype.hasOwnProperty.call(req.body ?? {}, 'webhookUrl');
+  const webhookUrl = hasWebhookField
+    ? typeof req.body?.webhookUrl === 'string' && req.body.webhookUrl.trim().length > 0
+      ? req.body.webhookUrl.trim()
+      : null
+    : undefined;
+
+  if (direction !== 'above' && direction !== 'below') {
+    res.status(400).json({ error: 'Invalid direction. Use "above" or "below".' });
+    return;
+  }
+  if (!Number.isFinite(targetPrice) || targetPrice <= 0) {
+    res.status(400).json({ error: 'Target price must be a positive number.' });
+    return;
+  }
+  if (webhookUrl && !isValidDiscordWebhook(webhookUrl)) {
+    res.status(400).json({
+      error: 'Webhook URL must start with https://discord.com/api/webhooks/',
+    });
+    return;
+  }
+
+  const alert = db.updateAlert(req.userId!, String(req.params.id), {
+    direction,
+    targetPrice,
+    note,
+    webhookUrl,
+  });
+  if (!alert) {
+    res.status(404).json({ error: 'Alert not found.' });
+    return;
+  }
+  res.json({ alert });
+});
+
 goldRouter.patch('/alerts/:id/rearm', requireAuth, (req, res) => {
   const alert = db.rearmAlert(req.userId!, String(req.params.id));
   if (!alert) {

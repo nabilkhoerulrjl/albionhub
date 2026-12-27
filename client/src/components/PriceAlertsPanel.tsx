@@ -11,6 +11,15 @@ interface PriceAlertsPanelProps {
     note?: string;
     webhookUrl?: string;
   }) => Promise<void>;
+  onUpdateAlert: (
+    id: string,
+    input: {
+      direction: AlertDirection;
+      targetPrice: number;
+      note?: string;
+      webhookUrl?: string;
+    }
+  ) => Promise<void>;
   onRearmAlert: (id: string) => Promise<void>;
   onDeleteAlert: (id: string) => Promise<void>;
 }
@@ -19,6 +28,7 @@ export function PriceAlertsPanel({
   currentPrice,
   alerts,
   onCreateAlert,
+  onUpdateAlert,
   onRearmAlert,
   onDeleteAlert,
 }: PriceAlertsPanelProps) {
@@ -29,6 +39,53 @@ export function PriceAlertsPanel({
   const [showWebhook, setShowWebhook] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDirection, setEditDirection] = useState<AlertDirection>('below');
+  const [editTargetPrice, setEditTargetPrice] = useState('');
+  const [editNote, setEditNote] = useState('');
+  const [editWebhookUrl, setEditWebhookUrl] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const startEdit = (alert: PriceAlert) => {
+    setEditingId(alert.id);
+    setEditDirection(alert.direction);
+    setEditTargetPrice(String(alert.targetPrice));
+    setEditNote(alert.note ?? '');
+    setEditWebhookUrl('');
+    setError(null);
+  };
+
+  const handleSaveEdit = async (id: string) => {
+    const numericPrice = Number(editTargetPrice);
+    if (!Number.isFinite(numericPrice) || numericPrice <= 0) {
+      setError('Enter a valid target price in Silver.');
+      return;
+    }
+    setSavingEdit(true);
+    setError(null);
+    try {
+      const payload: {
+        direction: AlertDirection;
+        targetPrice: number;
+        note?: string;
+        webhookUrl?: string;
+      } = {
+        direction: editDirection,
+        targetPrice: Math.round(numericPrice),
+        note: editNote.trim() || undefined,
+      };
+      if (editWebhookUrl.trim()) {
+        payload.webhookUrl = editWebhookUrl.trim();
+      }
+      await onUpdateAlert(id, payload);
+      setEditingId(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update alert.');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
   const [notifPerm, setNotifPerm] = useState<NotificationPermission | 'unsupported'>(() =>
     typeof window !== 'undefined' && 'Notification' in window
       ? Notification.permission
@@ -193,6 +250,84 @@ export function PriceAlertsPanel({
                 ? (((alert.targetPrice - currentPrice) / currentPrice) * 100).toFixed(2)
                 : null;
 
+            const isEditing = editingId === alert.id;
+
+            if (isEditing) {
+              return (
+                <div
+                  key={alert.id}
+                  className="p-2 rounded-2 border"
+                  style={{
+                    borderColor: 'var(--bs-primary)',
+                    backgroundColor: 'var(--surface-sunken)',
+                  }}
+                >
+                  <div className="row g-2">
+                    <div className="col-sm-6">
+                      <select
+                        className="form-select form-select-sm"
+                        value={editDirection}
+                        onChange={(e) => setEditDirection(e.target.value as AlertDirection)}
+                      >
+                        <option value="below">Buy Target (Price ≤)</option>
+                        <option value="above">Sell Target (Price ≥)</option>
+                      </select>
+                    </div>
+                    <div className="col-sm-6">
+                      <input
+                        type="number"
+                        className="form-control form-control-sm font-mono"
+                        min={1}
+                        value={editTargetPrice}
+                        onChange={(e) => setEditTargetPrice(e.target.value)}
+                      />
+                    </div>
+                    <div className="col-12">
+                      <input
+                        type="text"
+                        className="form-control form-control-sm"
+                        placeholder="Optional note"
+                        maxLength={120}
+                        value={editNote}
+                        onChange={(e) => setEditNote(e.target.value)}
+                      />
+                    </div>
+                    <div className="col-12">
+                      <input
+                        type="url"
+                        className="form-control form-control-sm font-mono"
+                        placeholder={
+                          alert.webhookUrl
+                            ? 'Leave blank to keep existing Discord Webhook'
+                            : 'Optional: https://discord.com/api/webhooks/...'
+                        }
+                        value={editWebhookUrl}
+                        onChange={(e) => setEditWebhookUrl(e.target.value)}
+                      />
+                    </div>
+                    <div className="col-12 d-flex justify-content-end gap-2">
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-outline-secondary py-0 px-2"
+                        onClick={() => setEditingId(null)}
+                        disabled={savingEdit}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary py-0 px-2"
+                        onClick={() => void handleSaveEdit(alert.id)}
+                        disabled={savingEdit}
+                      >
+                        {savingEdit ? 'Saving...' : 'Save'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            }
+
             return (
               <div
                 key={alert.id}
@@ -235,6 +370,14 @@ export function PriceAlertsPanel({
                 </div>
 
                 <div className="d-flex align-items-center gap-1 flex-shrink-0">
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-secondary py-0 px-2"
+                    title="Edit alert"
+                    onClick={() => startEdit(alert)}
+                  >
+                    <i className="bi bi-pencil" />
+                  </button>
                   {!alert.active && (
                     <button
                       type="button"

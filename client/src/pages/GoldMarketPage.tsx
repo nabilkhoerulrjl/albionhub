@@ -16,6 +16,7 @@ import {
   rearmPriceAlert,
   subscribeGoldStream,
   triggerManualGoldSync,
+  updatePriceAlert,
 } from '../services/goldApi';
 import {
   DEFAULT_INTERVAL_BY_TIMEFRAME,
@@ -209,6 +210,19 @@ export function GoldMarketPage({
     await loadAlerts();
   };
 
+  const handleUpdateAlert = async (
+    id: string,
+    input: {
+      direction: AlertDirection;
+      targetPrice: number;
+      note?: string;
+      webhookUrl?: string;
+    }
+  ) => {
+    await updatePriceAlert(id, input);
+    await loadAlerts();
+  };
+
   const handleRearmAlert = async (id: string) => {
     await rearmPriceAlert(id);
     await loadAlerts();
@@ -337,6 +351,7 @@ export function GoldMarketPage({
               currentPrice={currentPrice}
               alerts={alerts}
               onCreateAlert={handleCreateAlert}
+              onUpdateAlert={handleUpdateAlert}
               onRearmAlert={handleRearmAlert}
               onDeleteAlert={handleDeleteAlert}
             />

@@ -659,6 +659,51 @@ export class AlbionDatabase {
     return row ? this.mapAlertRow(row) : null;
   }
 
+  updateAlert(
+    userId: string,
+    id: string,
+    input: {
+      direction: AlertDirection;
+      targetPrice: number;
+      note?: string | null;
+      webhookUrl?: string | null;
+    }
+  ): PriceAlertRecord | null {
+    const existing = this.db
+      .prepare('SELECT * FROM price_alerts WHERE id = ? AND user_id = ?')
+      .get(id, userId) as Record<string, unknown> | undefined;
+    if (!existing) return null;
+
+    const nextWebhook =
+      input.webhookUrl === undefined
+        ? (existing.webhook_url as string | null)
+        : input.webhookUrl && input.webhookUrl.trim().length > 0
+          ? encryptSecret(input.webhookUrl.trim())
+          : null;
+
+    this.db
+      .prepare(
+        `
+        UPDATE price_alerts
+        SET direction = ?, target_price = ?, note = ?, webhook_url = ?, active = 1, triggered_at = NULL
+        WHERE id = ? AND user_id = ?
+      `
+      )
+      .run(
+        input.direction,
+        Math.round(input.targetPrice),
+        input.note?.trim() || null,
+        nextWebhook,
+        id,
+        userId
+      );
+
+    const row = this.db
+      .prepare('SELECT * FROM price_alerts WHERE id = ? AND user_id = ?')
+      .get(id, userId) as Record<string, unknown> | undefined;
+    return row ? this.mapAlertRow(row) : null;
+  }
+
   deleteAlert(userId: string, id: string): boolean {
     const res = this.db
       .prepare('DELETE FROM price_alerts WHERE id = ? AND user_id = ?')

@@ -104,7 +104,7 @@ public static class Win32Window {
             }
         }
     }
-    public static byte[] PreparePaddedWalletCrop(Bitmap src, int x, int y, int width, int height, int scale, int pad) {
+    public static byte[] PreparePaddedWalletCrop(Bitmap src, int x, int y, int width, int height, int scale, int pad, bool invert) {
         if (x < 0) x = 0;
         if (y < 0) y = 0;
         if (x + width > src.Width) width = src.Width - x;
@@ -117,36 +117,38 @@ public static class Win32Window {
         int totalH = sh + pad * 2;
         using (var dst = new Bitmap(totalW, totalH, PixelFormat.Format32bppArgb)) {
             using (var g = Graphics.FromImage(dst)) {
-                g.Clear(Color.White);
+                g.Clear(invert ? Color.White : Color.FromArgb(255, 28, 30, 34));
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 g.DrawImage(src, new Rectangle(pad, pad, sw, sh), new Rectangle(x, y, width, height), GraphicsUnit.Pixel);
             }
-            var rect = new Rectangle(pad, pad, sw, sh);
-            var data = dst.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
-            int stride = Math.Abs(data.Stride);
-            int byteCount = stride * sh;
-            byte[] buf = new byte[byteCount];
-            Marshal.Copy(data.Scan0, buf, 0, byteCount);
-            for (int row = 0; row < sh; row++) {
-                int rowOff = row * stride;
-                for (int col = 0; col < sw; col++) {
-                    int i = rowOff + col * 4;
-                    int b = buf[i];
-                    int gVal = buf[i + 1];
-                    int r = buf[i + 2];
-                    int lum = (r * 30 + gVal * 59 + b * 11) / 100;
-                    int inv = 255 - lum;
-                    if (inv > 195) inv = 255;
-                    else if (inv < 70) inv = 0;
-                    else inv = (inv - 70) * 255 / 125;
-                    buf[i] = (byte)inv;
-                    buf[i + 1] = (byte)inv;
-                    buf[i + 2] = (byte)inv;
-                    buf[i + 3] = 255;
+            if (invert) {
+                var rect = new Rectangle(pad, pad, sw, sh);
+                var data = dst.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+                int stride = Math.Abs(data.Stride);
+                int byteCount = stride * sh;
+                byte[] buf = new byte[byteCount];
+                Marshal.Copy(data.Scan0, buf, 0, byteCount);
+                for (int row = 0; row < sh; row++) {
+                    int rowOff = row * stride;
+                    for (int col = 0; col < sw; col++) {
+                        int i = rowOff + col * 4;
+                        int b = buf[i];
+                        int gVal = buf[i + 1];
+                        int r = buf[i + 2];
+                        int lum = (r * 30 + gVal * 59 + b * 11) / 100;
+                        int inv = 255 - lum;
+                        if (inv > 195) inv = 255;
+                        else if (inv < 70) inv = 0;
+                        else inv = (inv - 70) * 255 / 125;
+                        buf[i] = (byte)inv;
+                        buf[i + 1] = (byte)inv;
+                        buf[i + 2] = (byte)inv;
+                        buf[i + 3] = 255;
+                    }
                 }
+                Marshal.Copy(buf, 0, data.Scan0, byteCount);
+                dst.UnlockBits(data);
             }
-            Marshal.Copy(buf, 0, data.Scan0, byteCount);
-            dst.UnlockBits(data);
 
             using (var ms = new MemoryStream()) {
                 dst.Save(ms, ImageFormat.Png);
@@ -350,18 +352,26 @@ function Enhance-WalletWithCrop($Bitmap, $Parsed) {
         [int]($origH * 9.5)
     }
 
-    # Shift X right past the Gold/Silver coin icons (~19% of span) and keep width tight before the chart (~95% of span)
+    # Try tight width (0.96x) first; if Silver is still missing or truncated (<1000), widen to 1.25x & try 3x/4x/2x
     $cropX = $origX + [int]($span * 0.19)
     $cropY = $origY + [int]($span * 0.18)
-    $cropW = [int]($span * 0.96)
     $cropH = [int]($span * 0.62)
     $pad = 32
 
     $bestGold = $Parsed.GoldBalance
     $bestSilver = $Parsed.SilverBalance
 
-    foreach ($sc in @(3, 2)) {
-        $cropBytes = [Win32Window]::PreparePaddedWalletCrop($Bitmap, $cropX, $cropY, $cropW, $cropH, $sc, $pad)
+    $attempts = @(
+        @{ WFactor = 0.96; Scale = 3; Invert = $true },
+        @{ WFactor = 1.25; Scale = 3; Invert = $true },
+        @{ WFactor = 1.25; Scale = 4; Invert = $false },
+        @{ WFactor = 0.96; Scale = 2; Invert = $true }
+    )
+
+    foreach ($att in $attempts) {
+        $cropW = [int]($span * $att.WFactor)
+        $sc = $att.Scale
+        $cropBytes = [Win32Window]::PreparePaddedWalletCrop($Bitmap, $cropX, $cropY, $cropW, $cropH, $sc, $pad, $att.Invert)
         if (-not $cropBytes) { continue }
 
         $cropLines = Invoke-OcrOnPngBytes $cropBytes
@@ -376,14 +386,16 @@ function Enhance-WalletWithCrop($Bitmap, $Parsed) {
             if ($lineCenterY -lt $midY) {
                 if ($null -eq $foundGold) { $foundGold = $n }
             } else {
-                if ($null -eq $foundSilver) { $foundSilver = $n }
+                if ($null -eq $foundSilver -or $n -gt $foundSilver) { $foundSilver = $n }
             }
         }
 
-        if ($null -ne $foundGold)   { $bestGold = $foundGold }
-        if ($null -ne $foundSilver) { $bestSilver = $foundSilver }
+        if ($null -ne $foundGold) { $bestGold = $foundGold }
+        if ($null -ne $foundSilver -and ($null -eq $bestSilver -or $foundSilver -gt $bestSilver)) {
+            $bestSilver = $foundSilver
+        }
 
-        if ($null -ne $bestGold -and $null -ne $bestSilver) {
+        if ($null -ne $bestGold -and $null -ne $bestSilver -and $bestSilver -ge 1000) {
             break
         }
     }
@@ -454,7 +466,7 @@ if ($TestImage) {
 }
 
 # --- Live Background Watcher Mode ---
-Write-Host "[AlbionHub Watcher v1.5] Running (Windows Built-in OCR, passive, ToS-safe)"
+Write-Host "[AlbionHub Watcher v1.6] Running (Windows Built-in OCR, passive, ToS-safe)"
 Write-Host "[AlbionHub Watcher] Target: $Url | Server: $Server | Interval: ${IntervalSeconds}s"
 Write-Host "[AlbionHub Watcher] Open 'Get Gold!' in Albion Online to auto-sync your Wallet & Spread..."
 

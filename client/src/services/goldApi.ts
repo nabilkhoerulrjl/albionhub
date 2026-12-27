@@ -179,6 +179,27 @@ export async function createPriceAlert(input: {
   return data.alert;
 }
 
+export async function updatePriceAlert(
+  id: string,
+  input: {
+    direction: AlertDirection;
+    targetPrice: number;
+    note?: string;
+    webhookUrl?: string;
+  }
+): Promise<PriceAlert> {
+  const res = await fetch(`/api/gold/alerts/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const data = (await res.json()) as { alert?: PriceAlert; error?: string };
+  if (!res.ok || !data.alert) {
+    throw new Error(data.error ?? `Failed to update alert (HTTP ${res.status})`);
+  }
+  return data.alert;
+}
+
 export async function rearmPriceAlert(id: string): Promise<PriceAlert> {
   const res = await fetch(`/api/gold/alerts/${encodeURIComponent(id)}/rearm`, {
     method: 'PATCH',
