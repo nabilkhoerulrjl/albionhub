@@ -104,7 +104,7 @@ public static class Win32Window {
             }
         }
     }
-    public static byte[] PreparePaddedWalletCrop(Bitmap src, int x, int y, int width, int height, int scale, int pad, bool invert) {
+    public static byte[] PreparePaddedWalletCrop(Bitmap src, int x, int y, int width, int height, int scale, int pad, bool highContrast) {
         if (x < 0) x = 0;
         if (y < 0) y = 0;
         if (x + width > src.Width) width = src.Width - x;
@@ -117,40 +117,39 @@ public static class Win32Window {
         int totalH = sh + pad * 2;
         using (var dst = new Bitmap(totalW, totalH, PixelFormat.Format32bppArgb)) {
             using (var g = Graphics.FromImage(dst)) {
-                g.Clear(invert ? Color.White : Color.FromArgb(255, 28, 30, 34));
+                g.Clear(Color.White);
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 g.DrawImage(src, new Rectangle(pad, pad, sw, sh), new Rectangle(x, y, width, height), GraphicsUnit.Pixel);
             }
-            if (invert) {
-                var rect = new Rectangle(pad, pad, sw, sh);
-                var data = dst.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
-                int stride = Math.Abs(data.Stride);
-                int byteCount = stride * sh;
-                byte[] buf = new byte[byteCount];
-                Marshal.Copy(data.Scan0, buf, 0, byteCount);
-                for (int row = 0; row < sh; row++) {
-                    int rowOff = row * stride;
-                    for (int col = 0; col < sw; col++) {
-                        int i = rowOff + col * 4;
-                        int b = buf[i];
-                        int gVal = buf[i + 1];
-                        int r = buf[i + 2];
-                        int lum = (r * 30 + gVal * 59 + b * 11) / 100;
-                        // Albion wallet digits are muted beige/grey (lum ~95-145) on dark bg (lum ~32).
-                        // Stretch lum 48..115 directly to pure white (255) .. pure black (0) for crisp OCR.
-                        int v;
-                        if (lum <= 48) v = 255;
-                        else if (lum >= 115) v = 0;
-                        else v = (115 - lum) * 255 / 67;
-                        buf[i] = (byte)v;
-                        buf[i + 1] = (byte)v;
-                        buf[i + 2] = (byte)v;
-                        buf[i + 3] = 255;
-                    }
+            var rect = new Rectangle(pad, pad, sw, sh);
+            var data = dst.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+            int stride = Math.Abs(data.Stride);
+            int byteCount = stride * sh;
+            byte[] buf = new byte[byteCount];
+            Marshal.Copy(data.Scan0, buf, 0, byteCount);
+            int bgCut = highContrast ? 48 : 60;
+            int fgCut = highContrast ? 115 : 185;
+            int range = fgCut - bgCut;
+            for (int row = 0; row < sh; row++) {
+                int rowOff = row * stride;
+                for (int col = 0; col < sw; col++) {
+                    int i = rowOff + col * 4;
+                    int b = buf[i];
+                    int gVal = buf[i + 1];
+                    int r = buf[i + 2];
+                    int lum = (r * 30 + gVal * 59 + b * 11) / 100;
+                    int v;
+                    if (lum <= bgCut) v = 255;
+                    else if (lum >= fgCut) v = 0;
+                    else v = (fgCut - lum) * 255 / range;
+                    buf[i] = (byte)v;
+                    buf[i + 1] = (byte)v;
+                    buf[i + 2] = (byte)v;
+                    buf[i + 3] = 255;
                 }
-                Marshal.Copy(buf, 0, data.Scan0, byteCount);
-                dst.UnlockBits(data);
             }
+            Marshal.Copy(buf, 0, data.Scan0, byteCount);
+            dst.UnlockBits(data);
 
             using (var ms = new MemoryStream()) {
                 dst.Save(ms, ImageFormat.Png);
@@ -364,16 +363,17 @@ function Enhance-WalletWithCrop($Bitmap, $Parsed) {
     $bestSilver = $Parsed.SilverBalance
 
     $attempts = @(
-        @{ WFactor = 1.04; Scale = 3; Invert = $true },
-        @{ WFactor = 0.96; Scale = 3; Invert = $true },
-        @{ WFactor = 1.04; Scale = 2; Invert = $true },
-        @{ WFactor = 1.04; Scale = 4; Invert = $true }
+        @{ WFactor = 1.04; Scale = 3; HighContrast = $true },
+        @{ WFactor = 0.96; Scale = 3; HighContrast = $false },
+        @{ WFactor = 1.04; Scale = 3; HighContrast = $false },
+        @{ WFactor = 0.96; Scale = 2; HighContrast = $false },
+        @{ WFactor = 1.04; Scale = 2; HighContrast = $true }
     )
 
     foreach ($att in $attempts) {
         $cropW = [int]($span * $att.WFactor)
         $sc = $att.Scale
-        $cropBytes = [Win32Window]::PreparePaddedWalletCrop($Bitmap, $cropX, $cropY, $cropW, $cropH, $sc, $pad, $att.Invert)
+        $cropBytes = [Win32Window]::PreparePaddedWalletCrop($Bitmap, $cropX, $cropY, $cropW, $cropH, $sc, $pad, $att.HighContrast)
         if (-not $cropBytes) { continue }
 
         $cropLines = Invoke-OcrOnPngBytes $cropBytes
