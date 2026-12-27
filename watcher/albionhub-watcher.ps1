@@ -104,7 +104,7 @@ public static class Win32Window {
             }
         }
     }
-    public static byte[] PrepareCropRaw(Bitmap src, int x, int y, int width, int height, int scale) {
+    public static byte[] PrepareCropEnhanced(Bitmap src, int x, int y, int width, int height, int scale, bool invert) {
         if (x < 0) x = 0;
         if (y < 0) y = 0;
         if (x + width > src.Width) width = src.Width - x;
@@ -117,6 +117,30 @@ public static class Win32Window {
             using (var g = Graphics.FromImage(dst)) {
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 g.DrawImage(src, new Rectangle(0, 0, w, h), new Rectangle(x, y, width, height), GraphicsUnit.Pixel);
+            }
+            if (invert) {
+                var rect = new Rectangle(0, 0, w, h);
+                var data = dst.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+                int byteCount = Math.Abs(data.Stride) * h;
+                byte[] buf = new byte[byteCount];
+                Marshal.Copy(data.Scan0, buf, 0, byteCount);
+                for (int i = 0; i < byteCount; i += 4) {
+                    int b = buf[i];
+                    int gVal = buf[i + 1];
+                    int r = buf[i + 2];
+                    int lum = (r * 30 + gVal * 59 + b * 11) / 100;
+                    // Gentle invert (no harsh clipping so thin grey silver text stays intact)
+                    int inv = 255 - lum;
+                    if (inv > 215) inv = 255;
+                    else if (inv < 45) inv = 0;
+                    else inv = (inv - 45) * 255 / 170;
+                    buf[i] = (byte)inv;
+                    buf[i + 1] = (byte)inv;
+                    buf[i + 2] = (byte)inv;
+                    buf[i + 3] = 255;
+                }
+                Marshal.Copy(buf, 0, data.Scan0, byteCount);
+                dst.UnlockBits(data);
             }
             using (var ms = new MemoryStream()) {
                 dst.Save(ms, ImageFormat.Png);
@@ -180,8 +204,10 @@ function Invoke-OcrOnPngBytes([byte[]]$PngBytes) {
 }
 
 function Parse-CleanNumber([string]$Text) {
-    # Extract the largest clean integer token (supports 15,120 / 132.072 / 271 / 132 k)
+    # Extract the largest clean integer token (supports 15,120 / 5, 207, 863 / 132.072 / 271 / 132 k)
     $t = $Text.Trim()
+    # Collapse spaces around thousands separators (e.g. "5, 207, 863" -> "5,207,863")
+    $t = [regex]::Replace($t, '(\d)\s*([,\.])\s*(\d{3})\b', '$1$2$3')
     if ($t -match '(\d[\d,\.]*)\s*[kK]\b') {
         $num = ($Matches[1] -replace '[,\.]', '')
         if ($num -match '^\d+$') { return [int64]$num * 1000 }
@@ -307,11 +333,23 @@ function Enhance-WalletWithCrop($Bitmap, $Parsed) {
     $cropW = [int]($origH * 14)
     $cropH = [int]($origH * 7)
 
-    foreach ($scale in @(4, 3)) {
-        $rawBytes = [Win32Window]::PrepareCropRaw($Bitmap, $cropX, $cropY, $cropW, $cropH, $scale)
-        if (-not $rawBytes) { continue }
+    # Try gentle-invert 3x/4x and raw 4x/3x on the wallet box
+    $attempts = @(
+        @{ Scale = 3; Invert = $true },
+        @{ Scale = 4; Invert = $false },
+        @{ Scale = 3; Invert = $false },
+        @{ Scale = 4; Invert = $true }
+    )
 
-        $cropLines = Invoke-OcrOnPngBytes $rawBytes
+    $debugSummary = @()
+    foreach ($att in $attempts) {
+        $cropBytes = [Win32Window]::PrepareCropEnhanced($Bitmap, $cropX, $cropY, $cropW, $cropH, $att.Scale, $att.Invert)
+        if (-not $cropBytes) { continue }
+
+        $cropLines = Invoke-OcrOnPngBytes $cropBytes
+        $rawTexts = ($cropLines | ForEach-Object { $_.Text }) -join " | "
+        $debugSummary += "s$($att.Scale)i$([int]$att.Invert)=[$rawTexts]"
+
         $nums = @()
         foreach ($cl in ($cropLines | Sort-Object Y)) {
             if ($cl.Text -match 'Purchase|Gold Market|You have') { continue }
@@ -335,6 +373,10 @@ function Enhance-WalletWithCrop($Bitmap, $Parsed) {
         if ($null -ne $Parsed.GoldBalance -and $null -ne $Parsed.SilverBalance) {
             break
         }
+    }
+
+    if ($null -eq $Parsed.SilverBalance) {
+        Write-Host "[Debug] Wallet crop ($($Bitmap.Width)x$($Bitmap.Height) box ${cropX},${cropY},${cropW}x${cropH}): $($debugSummary -join '; ')"
     }
 
     return $Parsed
@@ -396,7 +438,7 @@ if ($TestImage) {
 }
 
 # --- Live Background Watcher Mode ---
-Write-Host "[AlbionHub Watcher v1.2] Running (Windows Built-in OCR, passive, ToS-safe)"
+Write-Host "[AlbionHub Watcher v1.3] Running (Windows Built-in OCR, passive, ToS-safe)"
 Write-Host "[AlbionHub Watcher] Target: $Url | Server: $Server | Interval: ${IntervalSeconds}s"
 Write-Host "[AlbionHub Watcher] Open 'Get Gold!' in Albion Online to auto-sync your Wallet & Spread..."
 
