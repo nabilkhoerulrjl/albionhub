@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
-import { AuthModal } from './components/AuthModal';
 import { AppLayout } from './layouts/AppLayout';
+import { AuthPage } from './pages/AuthPage';
 import { GoldMarketPage } from './pages/GoldMarketPage';
 import { fetchAuthMe, logoutAccount } from './services/goldApi';
 import type { AlbionServerId, AuthUser, ThemeMode } from './types/gold';
 
 const THEME_STORAGE_KEY = 'albionhub-theme';
 const SERVER_STORAGE_KEY = 'albionhub-server';
+
+type AppRoute = 'dashboard' | 'login' | 'register';
 
 function getInitialTheme(): ThemeMode {
   const saved = localStorage.getItem(THEME_STORAGE_KEY);
@@ -18,6 +20,12 @@ function getInitialServer(): AlbionServerId {
   return saved === 'east' || saved === 'west' || saved === 'europe' ? saved : 'east';
 }
 
+function parseRoute(pathname: string): AppRoute {
+  if (pathname === '/login') return 'login';
+  if (pathname === '/register') return 'register';
+  return 'dashboard';
+}
+
 export function App() {
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const [server, setServer] = useState<AlbionServerId>(getInitialServer);
@@ -25,7 +33,21 @@ export function App() {
 
   const [user, setUser] = useState<AuthUser | null>(null);
   const [googleEnabled, setGoogleEnabled] = useState(false);
-  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [route, setRoute] = useState<AppRoute>(() => parseRoute(window.location.pathname));
+
+  const navigate = (next: AppRoute) => {
+    const targetPath = next === 'dashboard' ? '/' : `/${next}`;
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({}, '', targetPath);
+    }
+    setRoute(next);
+  };
+
+  useEffect(() => {
+    const onPopState = () => setRoute(parseRoute(window.location.pathname));
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-bs-theme', theme);
@@ -49,6 +71,21 @@ export function App() {
     setUser(null);
   };
 
+  if (route === 'login' || route === 'register') {
+    return (
+      <AuthPage
+        mode={route}
+        googleEnabled={googleEnabled}
+        onSwitchMode={(nextMode) => navigate(nextMode)}
+        onBack={() => navigate('dashboard')}
+        onAuthenticated={(loggedInUser) => {
+          setUser(loggedInUser);
+          navigate('dashboard');
+        }}
+      />
+    );
+  }
+
   return (
     <AppLayout
       server={server}
@@ -57,22 +94,15 @@ export function App() {
       onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
       sseConnected={sseConnected}
       user={user}
-      onOpenAuth={() => setAuthModalOpen(true)}
+      onOpenAuth={() => navigate('login')}
       onLogout={() => void handleLogout()}
     >
       <GoldMarketPage
         server={server}
         theme={theme}
         user={user}
-        onRequireAuth={() => setAuthModalOpen(true)}
+        onRequireAuth={() => navigate('login')}
         onSseConnectionChange={setSseConnected}
-      />
-
-      <AuthModal
-        open={authModalOpen}
-        googleEnabled={googleEnabled}
-        onClose={() => setAuthModalOpen(false)}
-        onAuthenticated={(loggedInUser) => setUser(loggedInUser)}
       />
     </AppLayout>
   );
