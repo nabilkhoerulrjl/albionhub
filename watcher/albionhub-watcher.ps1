@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$Url = "http://localhost:8080/api/agent/ingest",
     [string]$ApiKey = "",
     [ValidateSet("east", "west", "europe")]
@@ -104,44 +104,50 @@ public static class Win32Window {
             }
         }
     }
-    public static byte[] PrepareCropEnhanced(Bitmap src, int x, int y, int width, int height, int scale, bool invert) {
+    public static byte[] PreparePaddedWalletCrop(Bitmap src, int x, int y, int width, int height, int scale, int pad) {
         if (x < 0) x = 0;
         if (y < 0) y = 0;
         if (x + width > src.Width) width = src.Width - x;
         if (y + height > src.Height) height = src.Height - y;
         if (width <= 10 || height <= 10) return null;
 
-        int w = width * scale;
-        int h = height * scale;
-        using (var dst = new Bitmap(w, h, PixelFormat.Format32bppArgb)) {
+        int sw = width * scale;
+        int sh = height * scale;
+        int totalW = sw + pad * 2;
+        int totalH = sh + pad * 2;
+        using (var dst = new Bitmap(totalW, totalH, PixelFormat.Format32bppArgb)) {
             using (var g = Graphics.FromImage(dst)) {
+                g.Clear(Color.White);
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                g.DrawImage(src, new Rectangle(0, 0, w, h), new Rectangle(x, y, width, height), GraphicsUnit.Pixel);
+                g.DrawImage(src, new Rectangle(pad, pad, sw, sh), new Rectangle(x, y, width, height), GraphicsUnit.Pixel);
             }
-            if (invert) {
-                var rect = new Rectangle(0, 0, w, h);
-                var data = dst.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
-                int byteCount = Math.Abs(data.Stride) * h;
-                byte[] buf = new byte[byteCount];
-                Marshal.Copy(data.Scan0, buf, 0, byteCount);
-                for (int i = 0; i < byteCount; i += 4) {
+            var rect = new Rectangle(pad, pad, sw, sh);
+            var data = dst.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+            int stride = Math.Abs(data.Stride);
+            int byteCount = stride * sh;
+            byte[] buf = new byte[byteCount];
+            Marshal.Copy(data.Scan0, buf, 0, byteCount);
+            for (int row = 0; row < sh; row++) {
+                int rowOff = row * stride;
+                for (int col = 0; col < sw; col++) {
+                    int i = rowOff + col * 4;
                     int b = buf[i];
                     int gVal = buf[i + 1];
                     int r = buf[i + 2];
                     int lum = (r * 30 + gVal * 59 + b * 11) / 100;
-                    // Gentle invert (no harsh clipping so thin grey silver text stays intact)
                     int inv = 255 - lum;
-                    if (inv > 215) inv = 255;
-                    else if (inv < 45) inv = 0;
-                    else inv = (inv - 45) * 255 / 170;
+                    if (inv > 195) inv = 255;
+                    else if (inv < 70) inv = 0;
+                    else inv = (inv - 70) * 255 / 125;
                     buf[i] = (byte)inv;
                     buf[i + 1] = (byte)inv;
                     buf[i + 2] = (byte)inv;
                     buf[i + 3] = 255;
                 }
-                Marshal.Copy(buf, 0, data.Scan0, byteCount);
-                dst.UnlockBits(data);
             }
+            Marshal.Copy(buf, 0, data.Scan0, byteCount);
+            dst.UnlockBits(data);
+
             using (var ms = new MemoryStream()) {
                 dst.Save(ms, ImageFormat.Png);
                 return ms.ToArray();
@@ -248,26 +254,36 @@ function Parse-GetGoldOcr($Lines) {
     $buyGold = $null
     $sellGold = $null
 
-    # 1. Wallet: below "You have" (scale search box proportionally with line height)
     $youHave = $Lines | Where-Object { $_.Text -match "You have" } | Select-Object -First 1
+    $purchaseGold = $Lines | Where-Object { $_.Text -match "Purc\s*hase|Purchase" } | Select-Object -First 1
+
+    # 1. Pass 1 rough wallet hint (only used if Pass 2 anchored crop cannot run)
     if ($youHave) {
-        $maxDy = [Math]::Max(260, $youHave.H * 9)
-        $maxDx = [Math]::Max(220, $youHave.H * 8)
+        $spanPx = if ($purchaseGold -and $purchaseGold.Y -gt ($youHave.Y + 40)) {
+            $purchaseGold.Y - $youHave.Y
+        } else {
+            [Math]::Max(180, $youHave.H * 9)
+        }
+        $splitY = $youHave.Y + ($spanPx * 0.48)
+        $maxDx = [Math]::Max(200, $spanPx * 0.9)
+
         $candidates = $Lines | Where-Object {
-            $_.Y -gt ($youHave.Y + 4) -and
-            $_.Y -lt ($youHave.Y + $maxDy) -and
+            $_.Y -gt ($youHave.Y + ($spanPx * 0.12)) -and
+            $_.Y -lt ($youHave.Y + ($spanPx * 0.85)) -and
             [Math]::Abs($_.X - $youHave.X) -lt $maxDx -and
             ($_.Text -match '\d') -and
             ($_.Text -notmatch 'Purchase|Gold Market|24\s*h|18\s*h|12\s*h|6\s*h')
         } | Sort-Object Y
 
-        $nums = @()
         foreach ($c in $candidates) {
             $n = Parse-CleanNumber $c.Text
-            if ($null -ne $n) { $nums += $n }
+            if ($null -eq $n) { continue }
+            if ($c.Y -lt $splitY -and $null -eq $goldBalance) {
+                $goldBalance = $n
+            } elseif ($c.Y -ge $splitY -and $null -eq $silverBalance) {
+                $silverBalance = $n
+            }
         }
-        if ($nums.Count -ge 1) { $goldBalance = $nums[0] }
-        if ($nums.Count -ge 2) { $silverBalance = $nums[1] }
     }
 
     # 2. Buy Gold with Silver
@@ -304,22 +320,22 @@ function Parse-GetGoldOcr($Lines) {
         }
     }
 
-    if ($null -eq $goldBalance -and $null -eq $silverBalance -and $null -eq $buyGold) {
+    if ($null -eq $youHave -and $null -eq $buyGold) {
         return $null
     }
 
     return [PSCustomObject]@{
-        GoldBalance   = $goldBalance
-        SilverBalance = $silverBalance
-        LiveGoldBuy   = $buyGold
-        LiveGoldSell  = $sellGold
-        YouHaveRect   = $youHave
+        GoldBalance      = $goldBalance
+        SilverBalance    = $silverBalance
+        LiveGoldBuy      = $buyGold
+        LiveGoldSell     = $sellGold
+        YouHaveRect      = $youHave
+        PurchaseGoldRect = $purchaseGold
     }
 }
 
 function Enhance-WalletWithCrop($Bitmap, $Parsed) {
     if (-not $Parsed -or -not $Parsed.YouHaveRect) { return $Parsed }
-    if ($null -ne $Parsed.GoldBalance -and $null -ne $Parsed.SilverBalance) { return $Parsed }
 
     $pass1Scale = if ($Bitmap.Width -le 2000 -and $Bitmap.Height -le 2000) { 2.0 } else { 1.0 }
     $yh = $Parsed.YouHaveRect
@@ -327,69 +343,58 @@ function Enhance-WalletWithCrop($Bitmap, $Parsed) {
     $origY = [int]($yh.Y / $pass1Scale)
     $origH = [Math]::Max(10, [int]($yh.H / $pass1Scale))
 
-    # Crop right below "You have:" (keep width tight so it never overlaps the chart on the right)
-    $cropX = [Math]::Max(0, $origX - [int]($origH * 0.5))
-    $cropY = [Math]::Max(0, $origY + [int]($origH * 0.8))
-    $cropW = [int]($origH * 14)
-    $cropH = [int]($origH * 7)
+    # Vertical span between "You have:" and "Purchase Gold:" gives exact geometry across all resolutions
+    $span = if ($Parsed.PurchaseGoldRect -and $Parsed.PurchaseGoldRect.Y -gt ($yh.Y + 40)) {
+        [int](($Parsed.PurchaseGoldRect.Y - $yh.Y) / $pass1Scale)
+    } else {
+        [int]($origH * 9.5)
+    }
 
-    # Use raw color 4x (then 3x fallback) on the wallet box — avoids inverted coin icons being misread as digits
-    $attempts = @(
-        @{ Scale = 4; Invert = $false },
-        @{ Scale = 3; Invert = $false }
-    )
+    # Shift X right past the Gold/Silver coin icons (~19% of span) and keep width tight before the chart (~95% of span)
+    $cropX = $origX + [int]($span * 0.19)
+    $cropY = $origY + [int]($span * 0.18)
+    $cropW = [int]($span * 1.15)
+    $cropH = [int]($span * 0.62)
+    $pad = 32
 
-    $debugSummary = @()
-    foreach ($att in $attempts) {
-        $cropBytes = [Win32Window]::PrepareCropEnhanced($Bitmap, $cropX, $cropY, $cropW, $cropH, $att.Scale, $att.Invert)
+    $bestGold = $Parsed.GoldBalance
+    $bestSilver = $Parsed.SilverBalance
+
+    foreach ($sc in @(3, 2)) {
+        $cropBytes = [Win32Window]::PreparePaddedWalletCrop($Bitmap, $cropX, $cropY, $cropW, $cropH, $sc, $pad)
         if (-not $cropBytes) { continue }
 
         $cropLines = Invoke-OcrOnPngBytes $cropBytes
-        $rawTexts = ($cropLines | ForEach-Object { $_.Text }) -join " | "
-        $debugSummary += "s$($att.Scale)=[$rawTexts]"
+        $midY = $pad + ($cropH * $sc * 0.46)
 
-        $nums = @()
+        $foundGold = $null
+        $foundSilver = $null
         foreach ($cl in ($cropLines | Sort-Object Y)) {
-            if ($cl.Text -match 'Purchase|Gold Market|You have') { continue }
             $n = Parse-CleanNumber $cl.Text
-            if ($null -ne $n) {
-                $nums += [PSCustomObject]@{ Value = $n; Y = $cl.Y }
-            }
-        }
-
-        if ($nums.Count -ge 2) {
-            # If we already know GoldBalance from Pass 1, locate it and take the line strictly below it as Silver
-            if ($null -ne $Parsed.GoldBalance) {
-                $goldIdx = -1
-                for ($idx = 0; $idx -lt $nums.Count; $idx++) {
-                    if ($nums[$idx].Value -eq $Parsed.GoldBalance) { $goldIdx = $idx; break }
-                }
-                if ($goldIdx -ge 0 -and ($goldIdx + 1) -lt $nums.Count) {
-                    $Parsed.SilverBalance = $nums[$goldIdx + 1].Value
-                } elseif ($nums[1].Value -ne $Parsed.GoldBalance) {
-                    $Parsed.SilverBalance = $nums[1].Value
-                }
+            if ($null -eq $n) { continue }
+            $lineCenterY = $cl.Y + ($cl.H * 0.5)
+            if ($lineCenterY -lt $midY) {
+                if ($null -eq $foundGold) { $foundGold = $n }
             } else {
-                $Parsed.GoldBalance = $nums[0].Value
-                $Parsed.SilverBalance = $nums[1].Value
-            }
-        } elseif ($nums.Count -eq 1) {
-            if ($null -ne $Parsed.GoldBalance -and $null -eq $Parsed.SilverBalance -and $nums[0].Value -ne $Parsed.GoldBalance) {
-                $Parsed.SilverBalance = $nums[0].Value
-            } elseif ($null -eq $Parsed.GoldBalance) {
-                $Parsed.GoldBalance = $nums[0].Value
+                if ($null -eq $foundSilver) { $foundSilver = $n }
             }
         }
 
-        if ($null -ne $Parsed.GoldBalance -and $null -ne $Parsed.SilverBalance) {
+        if ($null -ne $foundGold)   { $bestGold = $foundGold }
+        if ($null -ne $foundSilver) { $bestSilver = $foundSilver }
+
+        if ($null -ne $bestGold -and $null -ne $bestSilver) {
             break
         }
     }
 
-    if ($null -eq $Parsed.SilverBalance) {
-        Write-Host "[Debug] Wallet crop ($($Bitmap.Width)x$($Bitmap.Height) box ${cropX},${cropY},${cropW}x${cropH}): $($debugSummary -join '; ')"
+    # If Silver row is clearly detected and Gold row above it is empty (e.g. single digit "0"), Gold is 0
+    if ($null -ne $bestSilver -and $null -eq $bestGold) {
+        $bestGold = 0
     }
 
+    $Parsed.GoldBalance = $bestGold
+    $Parsed.SilverBalance = $bestSilver
     return $Parsed
 }
 
@@ -449,7 +454,7 @@ if ($TestImage) {
 }
 
 # --- Live Background Watcher Mode ---
-Write-Host "[AlbionHub Watcher v1.4] Running (Windows Built-in OCR, passive, ToS-safe)"
+Write-Host "[AlbionHub Watcher v1.5] Running (Windows Built-in OCR, passive, ToS-safe)"
 Write-Host "[AlbionHub Watcher] Target: $Url | Server: $Server | Interval: ${IntervalSeconds}s"
 Write-Host "[AlbionHub Watcher] Open 'Get Gold!' in Albion Online to auto-sync your Wallet & Spread..."
 
