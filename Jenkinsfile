@@ -214,6 +214,23 @@ pipeline {
             sh '''
                 docker image prune -f --filter "label=app=${APP_NAME}" || true
             '''
+            script {
+                // Branch main/master otomatis masuk ke prod, selain itu ke stg-dev
+                def isProd = (env.BRANCH_NAME == 'main' || env.BRANCH_NAME == 'master')
+                def credId = isProd ? 'discord-webhook-prod' : 'discord-webhook-stg-dev'
+                def envLabel = isProd ? 'PRODUCTION' : 'STAGING / DEV'
+
+                withCredentials([string(credentialsId: credId, variable: 'DISCORD_WEBHOOK')]) {
+                    discordSend(
+                        title: "${env.JOB_NAME} #${env.BUILD_NUMBER}",
+                        description: "**Branch:** `${env.BRANCH_NAME ?: 'default'}`\n**Env:** ${envLabel}\n**Status:** ${currentBuild.currentResult}",
+                        footer: "Teras Tangkas CI/CD",
+                        link: env.BUILD_URL,
+                        result: currentBuild.currentResult,
+                        webhookURL: env.DISCORD_WEBHOOK
+                    )
+                }
+            }
         }
     }
 }
