@@ -544,152 +544,156 @@ export function GoldChart({
   return (
     <section className="metis-card overflow-hidden">
       {/* Stockbit-style Toolbar */}
-      <div className="chart-toolbar">
-        {/* Timeframe Selector */}
-        <div className="d-flex flex-wrap align-items-center gap-2">
-          <span className="text-body-secondary fw-semibold" style={{ fontSize: '0.75rem' }}>
-            Range
-          </span>
-          <div className="pill-group" role="group" aria-label="Chart timeframe">
-            {TIMEFRAME_OPTIONS.map((tf) => (
-              <button
-                key={tf}
-                type="button"
-                className={`pill-btn ${timeframe === tf ? 'active' : ''}`}
-                onClick={() => onTimeframeChange(tf)}
-              >
-                {tf}
-              </button>
-            ))}
-          </div>
-
-          {/* Moving Average Overlay Toggles */}
-          <div className="d-inline-flex align-items-center gap-1 ms-1">
-            <button
-              type="button"
-              className={`btn btn-sm py-0 px-2 ${showSma7d ? 'btn-warning text-dark' : 'btn-outline-secondary'}`}
-              style={{ fontSize: '0.73rem', height: '28px' }}
-              onClick={() => setShowSma7d((v) => !v)}
-              title="Toggle 7-day (1 week) Simple Moving Average"
-            >
-              SMA 7D
-            </button>
-            <button
-              type="button"
-              className={`btn btn-sm py-0 px-2 ${showSma14d ? 'text-dark' : 'btn-outline-secondary'}`}
-              style={{
-                fontSize: '0.73rem',
-                height: '28px',
-                ...(showSma14d ? { backgroundColor: '#06b6d4', borderColor: '#06b6d4' } : {}),
-              }}
-              onClick={() => setShowSma14d((v) => !v)}
-              title="Toggle 14-day (2 weeks) Simple Moving Average"
-            >
-              SMA 14D
-            </button>
-            <button
-              type="button"
-              className={`btn btn-sm py-0 px-2 ${showSma30d ? 'text-white' : 'btn-outline-secondary'}`}
-              style={{
-                fontSize: '0.73rem',
-                height: '28px',
-                ...(showSma30d ? { backgroundColor: '#8b5cf6', borderColor: '#8b5cf6' } : {}),
-              }}
-              onClick={() => setShowSma30d((v) => !v)}
-              title="Toggle 30-day (~4 weeks) Simple Moving Average"
-            >
-              SMA 30D
-            </button>
-          </div>
-        </div>
-
-        {/* Interval & 3-Type Chart Mode Selector */}
-        <div className="d-flex flex-wrap align-items-center gap-2">
-          {chartMode !== 'baseline' ? (
-            <>
-              <span className="text-body-secondary fw-semibold" style={{ fontSize: '0.75rem' }}>
-                Interval
-              </span>
-              <div className="pill-group" role="group" aria-label="Candle interval">
-                {INTERVAL_OPTIONS.map((iv) => (
-                  <button
-                    key={iv.id}
-                    type="button"
-                    className={`pill-btn ${interval === iv.id ? 'active' : ''}`}
-                    onClick={() => onIntervalChange(iv.id)}
-                  >
-                    {iv.label}
-                  </button>
-                ))}
-              </div>
-            </>
-          ) : (
-            <span
-              className="badge text-bg-secondary bg-opacity-10 text-body-secondary border"
-              style={{ fontSize: '0.72rem', fontWeight: 500 }}
-              title="Baseline chart plots every recorded AODP price tick against the period open reference line"
-            >
-              Base {effectiveBasePrice > 0 ? effectiveBasePrice.toLocaleString('en-US') : '—'}
+      <div className="chart-toolbar flex-column align-items-stretch gap-2">
+        {/* Row 1: Range + SMA (left) | Avg/Buy/Sell + Chart Type (right, always stays on top row) */}
+        <div className="d-flex flex-wrap align-items-center justify-content-between gap-2">
+          <div className="d-flex flex-wrap align-items-center gap-2">
+            <span className="text-body-secondary fw-semibold" style={{ fontSize: '0.75rem' }}>
+              Range
             </span>
-          )}
+            <div className="pill-group" role="group" aria-label="Chart timeframe">
+              {TIMEFRAME_OPTIONS.map((tf) => (
+                <button
+                  key={tf}
+                  type="button"
+                  className={`pill-btn ${timeframe === tf ? 'active' : ''}`}
+                  onClick={() => onTimeframeChange(tf)}
+                >
+                  {tf}
+                </button>
+              ))}
+            </div>
 
-          {/* Price View Switcher (Option B: Avg | Buy Ask | Sell Bid) */}
-          <div className="pill-group" role="group" aria-label="Chart price view">
-            {(
-              [
-                { id: 'avg', label: 'Avg', title: 'Plot AODP Average Trade Price' },
-                { id: 'buy', label: 'Buy', title: 'Plot Estimated Buy Gold (Ask) curve' },
-                { id: 'sell', label: 'Sell', title: 'Plot Estimated Sell Gold (Bid) curve' },
-              ] as const
-            ).map((opt) => (
+            {/* Moving Average Overlay Toggles */}
+            <div className="d-inline-flex align-items-center gap-1 ms-1">
               <button
-                key={opt.id}
                 type="button"
-                className={`pill-btn ${priceView === opt.id ? 'active' : ''}`}
-                onClick={() => setPriceView(opt.id)}
-                title={opt.title}
+                className={`btn btn-sm py-0 px-2 ${showSma7d ? 'btn-warning text-dark' : 'btn-outline-secondary'}`}
+                style={{ fontSize: '0.73rem', height: '28px' }}
+                onClick={() => setShowSma7d((v) => !v)}
+                title="Toggle 7-day (1 week) Simple Moving Average"
               >
-                {opt.label}
+                SMA 7D
               </button>
-            ))}
+              <button
+                type="button"
+                className={`btn btn-sm py-0 px-2 ${showSma14d ? 'text-dark' : 'btn-outline-secondary'}`}
+                style={{
+                  fontSize: '0.73rem',
+                  height: '28px',
+                  ...(showSma14d ? { backgroundColor: '#06b6d4', borderColor: '#06b6d4' } : {}),
+                }}
+                onClick={() => setShowSma14d((v) => !v)}
+                title="Toggle 14-day (2 weeks) Simple Moving Average"
+              >
+                SMA 14D
+              </button>
+              <button
+                type="button"
+                className={`btn btn-sm py-0 px-2 ${showSma30d ? 'text-white' : 'btn-outline-secondary'}`}
+                style={{
+                  fontSize: '0.73rem',
+                  height: '28px',
+                  ...(showSma30d ? { backgroundColor: '#8b5cf6', borderColor: '#8b5cf6' } : {}),
+                }}
+                onClick={() => setShowSma30d((v) => !v)}
+                title="Toggle 30-day (~4 weeks) Simple Moving Average"
+              >
+                SMA 30D
+              </button>
+            </div>
           </div>
 
-          <div className="pill-group ms-1" role="group" aria-label="Chart style">
-            <button
-              type="button"
-              className={`pill-btn d-inline-flex align-items-center gap-1 ${
-                chartMode === 'baseline' ? 'active' : ''
-              }`}
-              onClick={() => onChartModeChange('baseline')}
-              title="Stockbit Baseline chart (default)"
-            >
-              <i className="bi bi-activity" />
-              <span>Baseline</span>
-            </button>
-            <button
-              type="button"
-              className={`pill-btn d-inline-flex align-items-center gap-1 ${
-                chartMode === 'candlestick' ? 'active' : ''
-              }`}
-              onClick={() => onChartModeChange('candlestick')}
-              title="Candlestick OHLC chart"
-            >
-              <i className="bi bi-bar-chart-steps" />
-              <span>Candle</span>
-            </button>
-            <button
-              type="button"
-              className={`pill-btn d-inline-flex align-items-center gap-1 ${
-                chartMode === 'area' ? 'active' : ''
-              }`}
-              onClick={() => onChartModeChange('area')}
-              title="Area / Line chart"
-            >
-              <i className="bi bi-graph-up" />
-              <span>Area</span>
-            </button>
+          {/* Right: Price View (Avg | Buy | Sell) + Chart Type (Baseline | Candle | Area) */}
+          <div className="d-flex flex-wrap align-items-center gap-2">
+            {chartMode === 'baseline' && (
+              <span
+                className="badge text-bg-secondary bg-opacity-10 text-body-secondary border d-none d-xl-inline-block"
+                style={{ fontSize: '0.72rem', fontWeight: 500 }}
+                title="Baseline chart plots every recorded AODP price tick against the period open reference line"
+              >
+                Base {effectiveBasePrice > 0 ? effectiveBasePrice.toLocaleString('en-US') : '—'}
+              </span>
+            )}
+
+            <div className="pill-group" role="group" aria-label="Chart price view">
+              {(
+                [
+                  { id: 'avg', label: 'Avg', title: 'Plot AODP Average Trade Price' },
+                  { id: 'buy', label: 'Buy', title: 'Plot Estimated Buy Gold (Ask) curve' },
+                  { id: 'sell', label: 'Sell', title: 'Plot Estimated Sell Gold (Bid) curve' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={`pill-btn ${priceView === opt.id ? 'active' : ''}`}
+                  onClick={() => setPriceView(opt.id)}
+                  title={opt.title}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="pill-group" role="group" aria-label="Chart style">
+              <button
+                type="button"
+                className={`pill-btn d-inline-flex align-items-center gap-1 ${
+                  chartMode === 'baseline' ? 'active' : ''
+                }`}
+                onClick={() => onChartModeChange('baseline')}
+                title="Stockbit Baseline chart (default)"
+              >
+                <i className="bi bi-activity" />
+                <span>Baseline</span>
+              </button>
+              <button
+                type="button"
+                className={`pill-btn d-inline-flex align-items-center gap-1 ${
+                  chartMode === 'candlestick' ? 'active' : ''
+                }`}
+                onClick={() => onChartModeChange('candlestick')}
+                title="Candlestick OHLC chart"
+              >
+                <i className="bi bi-bar-chart-steps" />
+                <span>Candle</span>
+              </button>
+              <button
+                type="button"
+                className={`pill-btn d-inline-flex align-items-center gap-1 ${
+                  chartMode === 'area' ? 'active' : ''
+                }`}
+                onClick={() => onChartModeChange('area')}
+                title="Area / Line chart"
+              >
+                <i className="bi bi-graph-up" />
+                <span>Area</span>
+              </button>
+            </div>
           </div>
         </div>
+
+        {/* Row 2 (Candle / Area only): Interval sits cleanly below Range */}
+        {chartMode !== 'baseline' && (
+          <div className="d-flex flex-wrap align-items-center gap-2">
+            <span className="text-body-secondary fw-semibold" style={{ fontSize: '0.75rem' }}>
+              Interval
+            </span>
+            <div className="pill-group" role="group" aria-label="Candle interval">
+              {INTERVAL_OPTIONS.map((iv) => (
+                <button
+                  key={iv.id}
+                  type="button"
+                  className={`pill-btn ${interval === iv.id ? 'active' : ''}`}
+                  onClick={() => onIntervalChange(iv.id)}
+                >
+                  {iv.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Chart Canvas Stage */}
