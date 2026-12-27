@@ -39,11 +39,13 @@ $null = [Windows.Globalization.Language, Windows.Foundation, ContentType = Windo
 
 Add-Type -ReferencedAssemblies System.Drawing @"
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 
 public static class Win32Window {
     [StructLayout(LayoutKind.Sequential)]
@@ -221,6 +223,215 @@ public static class Win32Window {
                 dst.Save(ms, ImageFormat.Png);
                 return ms.ToArray();
             }
+        }
+    }
+    // -------------------------------------------------------------------------
+    // Plan B: Deterministic Albion Font Pixel Digit Template Matcher (0-9)
+    // Pure C# (0 external deps, ~4ms, immune to Windows OCR dropping thin digits)
+    // -------------------------------------------------------------------------
+    private static readonly string[] DigitHex = new string[] {
+        "012466653100036abbbb962117cecaadeb514cff956cee936efe6239efb57efd4128efc58ffc3017dfd69ffc3017dfd79ffc3017dfd79ffc3027dfd68efd4128efc57efe5239efb44cff946cee9218dedabddb51037bcccb9610013566664200",
+        "12344566664445689abbca76579cdffffd97457bdefffea82248bdfffea811369ceffea811269befffa811269cfffe9701269cfffe9711269cfffea711369cfffea811369cffffa81137acffffa81247aceffea812469bcddb87112456777644",
+        "245666654210589abbbb963159a9abdeeb73466668cefea4222235aeffc61100149dffc6000025aefea5000137dffd9300027bffea620026befeb731147beec9621037aefeb742106befed9754328dffeca987636accbaa99863356655555532",
+        "345666654321578899aa975257888acddb84455458befeb6222247beffc6122347aefea512467aceeb84257bdeeec962258bdeeec96213578aceec84112347aefeb6111236aeffc6333358cefeb646678acedb8446789abb9742345666665321",
+        "0000013686200000016cfc511000048efd50100038cfd93000016cffb5100015afec6200016aeeb7310005bdc865662039eea557aa616cfe978cfea47cedbbdffec759a99adffeb62444469efe830000026dfd600000037ceb51000001366420",
+        "24666666654159bcba9998636cedb87776527dec943222217dec843211007dec964321106bedcaa9842159bcccdeda62356789cffeb51222358effc60000136dffd70011137dffd6222347aefeb545689bdeeb834689accca641234566764210",
+        "0025777653110149bb875421127ded97542136bffd85431148dfeb7532106aefca7653217cffca9887427dffdbbbcb638dfeb9acefc68dfda77adfc77ced9658dfc76adda769dfc758cdc99befa6249bcbbbcc7412589a999842013566665421",
+        "35677777765369cccbbbcb967bddcccceeb769aa99bceeb6345446adfc94111225adea62000136ced841000159eec62000149dfd93100026cefc72000038dfea5100013aefd94100114bffc73000114beea620000139bb852000012567531000",
+        "023677765321257999aaa85248aa878adca56bcb8679eec66ced9779deb55bdecb9acb8337aeffddb851147dffffc841147ceeffd962379babdefda66ab9768befd87dda5469efe87deb767aefd85accaaabedb5368abbbba862124555655321",
+        "002456543100038bcccba62038dec99deb616dfc734afe937efa4017dfc58ffa3006cfc57efb5016cfd65cfea658dfe627ceda9adfd60269a879dfc500122249efb40000013aff931220037dfd6124677aced820147acdcb7300013566542000"
+    };
+    private static readonly double[] DigitAspect = new double[] {
+        0.83, 0.42, 0.64, 0.64, 0.79, 0.65, 0.81, 0.69, 0.70, 0.75
+    };
+    private static double[][] _templates = null;
+    private static double[] _templateNorms = null;
+
+    private static void EnsureTemplates() {
+        if (_templates != null) return;
+        _templates = new double[10][];
+        _templateNorms = new double[10];
+        for (int d = 0; d < 10; d++) {
+            double[] arr = new double[192];
+            double norm = 0;
+            string hex = DigitHex[d];
+            for (int k = 0; k < 192; k++) {
+                char c = hex[k];
+                int q = (c >= '0' && c <= '9') ? (c - '0') : (10 + (c - 'a'));
+                double v = q / 15.0;
+                arr[k] = v;
+                norm += v * v;
+            }
+            _templates[d] = arr;
+            _templateNorms[d] = Math.Sqrt(norm);
+        }
+    }
+
+    public static string ReadWalletRowDigits(Bitmap src, int rx, int ry, int rw, int rh) {
+        EnsureTemplates();
+        if (rx < 0) rx = 0;
+        if (ry < 0) ry = 0;
+        if (rx + rw > src.Width) rw = src.Width - rx;
+        if (ry + rh > src.Height) rh = src.Height - ry;
+        if (rw < 8 || rh < 6) return "";
+
+        int sc = 3;
+        int w = rw * sc;
+        int h = rh * sc;
+        using (var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb)) {
+            using (var g = Graphics.FromImage(bmp)) {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.DrawImage(src, new Rectangle(0, 0, w, h), new Rectangle(rx, ry, rw, rh), GraphicsUnit.Pixel);
+            }
+
+            var rect = new Rectangle(0, 0, w, h);
+            var data = bmp.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            int stride = Math.Abs(data.Stride);
+            byte[] buf = new byte[stride * h];
+            Marshal.Copy(data.Scan0, buf, 0, buf.Length);
+            bmp.UnlockBits(data);
+
+            double[] lum = new double[w * h];
+            double[] sorted = new double[w * h];
+            for (int y = 0; y < h; y++) {
+                int rowOff = y * stride;
+                for (int x = 0; x < w; x++) {
+                    int idx = rowOff + x * 4;
+                    double l = buf[idx + 2] * 0.30 + buf[idx + 1] * 0.59 + buf[idx] * 0.11;
+                    lum[y * w + x] = l;
+                    sorted[y * w + x] = l;
+                }
+            }
+            Array.Sort(sorted);
+            double bgLum = sorted[(int)(sorted.Length * 0.25)];
+            double fgLum = sorted[(int)(sorted.Length * 0.992)];
+            double delta = fgLum - bgLum;
+            if (delta < 25.0) return "";
+
+            double thresh = bgLum + delta * 0.34;
+            bool[] mask = new bool[w * h];
+            int[] rowProj = new int[h];
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    if (lum[y * w + x] >= thresh) {
+                        mask[y * w + x] = true;
+                        rowProj[y]++;
+                    }
+                }
+            }
+
+            // Find strongest horizontal text band
+            int bestY0 = -1, bestY1 = -1, bestSum = 0;
+            int curY0 = -1, curSum = 0;
+            for (int y = 0; y < h; y++) {
+                if (rowProj[y] > 0) {
+                    if (curY0 < 0) { curY0 = y; curSum = 0; }
+                    curSum += rowProj[y];
+                } else if (curY0 >= 0) {
+                    if (curSum > bestSum) { bestSum = curSum; bestY0 = curY0; bestY1 = y - 1; }
+                    curY0 = -1;
+                }
+            }
+            if (curY0 >= 0 && curSum > bestSum) { bestSum = curSum; bestY0 = curY0; bestY1 = h - 1; }
+            if (bestY0 < 0 || (bestY1 - bestY0 + 1) < 8) return "";
+            int bandH = bestY1 - bestY0 + 1;
+
+            int[] colProj = new int[w];
+            for (int x = 0; x < w; x++) {
+                int cnt = 0;
+                for (int y = bestY0; y <= bestY1; y++) {
+                    if (mask[y * w + x]) cnt++;
+                }
+                colProj[x] = cnt;
+            }
+
+            var rawSegs = new List<int[]>();
+            int sx = -1;
+            for (int x = 0; x < w; x++) {
+                if (colProj[x] > 0) {
+                    if (sx < 0) sx = x;
+                } else if (sx >= 0) {
+                    rawSegs.Add(new int[] { sx, x - 1 });
+                    sx = -1;
+                }
+            }
+            if (sx >= 0) rawSegs.Add(new int[] { sx, w - 1 });
+
+            var segs = new List<int[]>();
+            foreach (var seg in rawSegs) {
+                int sw = seg[1] - seg[0] + 1;
+                if (sw > bandH * 0.92 && sw < bandH * 2.2) {
+                    int midStart = seg[0] + (int)(sw * 0.32);
+                    int midEnd = seg[0] + (int)(sw * 0.68);
+                    int minCol = midStart, minVal = int.MaxValue;
+                    for (int c = midStart; c <= midEnd; c++) {
+                        if (colProj[c] < minVal) { minVal = colProj[c]; minCol = c; }
+                    }
+                    segs.Add(new int[] { seg[0], minCol });
+                    segs.Add(new int[] { minCol + 1, seg[1] });
+                } else {
+                    segs.Add(seg);
+                }
+            }
+
+            var sb = new StringBuilder();
+            foreach (var seg in segs) {
+                int x0 = seg[0], x1 = seg[1];
+                int y0 = bestY1, y1 = bestY0;
+                int pxCount = 0;
+                for (int y = bestY0; y <= bestY1; y++) {
+                    for (int x = x0; x <= x1; x++) {
+                        if (mask[y * w + x]) {
+                            if (y < y0) y0 = y;
+                            if (y > y1) y1 = y;
+                            pxCount++;
+                        }
+                    }
+                }
+                if (pxCount < 10) continue;
+                int gh = y1 - y0 + 1;
+                int gw = x1 - x0 + 1;
+                if (gh < bandH * 0.58) continue;   // skip commas
+                if (gw > bandH * 1.15) continue;   // skip wide non-digit blobs
+
+                double[] grid = new double[192];
+                double gNorm = 0;
+                for (int gy = 0; gy < 16; gy++) {
+                    double fy = y0 + ((gy + 0.5) * gh / 16.0);
+                    int iy = Math.Min(h - 1, Math.Max(0, (int)Math.Floor(fy)));
+                    for (int gx = 0; gx < 12; gx++) {
+                        double fx = x0 + ((gx + 0.5) * gw / 12.0);
+                        int ix = Math.Min(w - 1, Math.Max(0, (int)Math.Floor(fx)));
+                        double val = (lum[iy * w + ix] - bgLum) / delta;
+                        if (val < 0) val = 0;
+                        if (val > 1) val = 1;
+                        grid[gy * 12 + gx] = val;
+                        gNorm += val * val;
+                    }
+                }
+                gNorm = Math.Sqrt(gNorm);
+                if (gNorm < 0.001) continue;
+
+                double aspect = (double)gw / (double)gh;
+                int bestDigit = -1;
+                double bestScore = -1.0;
+                for (int d = 0; d < 10; d++) {
+                    double dot = 0;
+                    double[] tmpl = _templates[d];
+                    for (int k = 0; k < 192; k++) dot += grid[k] * tmpl[k];
+                    double cosSim = dot / (gNorm * _templateNorms[d]);
+                    double aspPenalty = Math.Abs(aspect - DigitAspect[d]) * 0.18;
+                    double score = cosSim - aspPenalty;
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestDigit = d;
+                    }
+                }
+                if (bestDigit >= 0 && bestScore >= 0.55) {
+                    sb.Append(bestDigit);
+                }
+            }
+            return sb.ToString();
         }
     }
 }
@@ -419,89 +630,29 @@ function Enhance-WalletWithCrop($Bitmap, $Parsed) {
         [int]($origH * 9.5)
     }
 
-    # Try tight width (0.96x) first; if Silver is still missing or truncated (<1000), widen to 1.25x & try 3x/4x/2x
-    $cropX = $origX + [int]($span * 0.16)
-    $cropY = $origY + [int]($span * 0.18)
-    $cropH = [int]($span * 0.62)
-    $pad = 32
-
-    $bestGold = $Parsed.GoldBalance
-    $bestSilver = $null
-
-    # Primary: Dedicated Silver row crop with synthetic "Silver" anchor word (defeats Windows OCR dropping isolated digits)
+    # Plan B: Deterministic C# Pixel Digit Template Matching (0-9) on exact Gold & Silver rows
+    $cropX = $origX + [int]($span * 0.17)
+    $cropW = [int]($span * 1.12)
+    $goldY = $origY + [int]($span * 0.16)
+    $goldH = [int]($span * 0.28)
     $silverY = $origY + [int]($span * 0.44)
     $silverH = [int]($span * 0.34)
-    $silverW = [int]($span * 1.12)
-    foreach ($hc in @($true, $false)) {
-        $rowBytes = [Win32Window]::PrepareAnchoredRowCrop($Bitmap, $cropX, $silverY, $silverW, $silverH, 64, "Silver", $hc)
-        if (-not $rowBytes) { continue }
-        $rowLines = Invoke-OcrOnPngBytes $rowBytes
-        foreach ($rl in $rowLines) {
-            if ($rl.Text -match '^\s*Silver\s*$') { continue }
-            $n = Parse-CleanNumber ($rl.Text -replace '(?i)Silver', '')
-            if ($null -ne $n -and ($null -eq $bestSilver -or $n -gt $bestSilver)) {
-                $bestSilver = $n
-            }
-        }
-        if ($null -ne $bestSilver -and $bestSilver -ge 1000) { break }
+
+    $goldDigits = [Win32Window]::ReadWalletRowDigits($Bitmap, $cropX, $goldY, $cropW, $goldH)
+    $silverDigits = [Win32Window]::ReadWalletRowDigits($Bitmap, $cropX, $silverY, $cropW, $silverH)
+
+    if ($goldDigits -match '^\d+$') {
+        $Parsed.GoldBalance = [int64]$goldDigits
+    }
+    if ($silverDigits -match '^\d+$') {
+        $Parsed.SilverBalance = [int64]$silverDigits
     }
 
-    # Dedicated Gold row crop if Pass 1 did not already find Gold
-    if ($null -eq $bestGold) {
-        $goldY = $origY + [int]($span * 0.16)
-        $goldH = [int]($span * 0.30)
-        $goldW = [int]($span * 0.96)
-        foreach ($hc in @($true, $false)) {
-            $rowBytes = [Win32Window]::PrepareAnchoredRowCrop($Bitmap, $cropX, $goldY, $goldW, $goldH, 64, "Gold", $hc)
-            if (-not $rowBytes) { continue }
-            $rowLines = Invoke-OcrOnPngBytes $rowBytes
-            foreach ($rl in $rowLines) {
-                if ($rl.Text -match '^\s*Gold\s*$') { continue }
-                $n = Parse-CleanNumber ($rl.Text -replace '(?i)Gold', '')
-                if ($null -ne $n) { $bestGold = $n; break }
-            }
-            if ($null -ne $bestGold) { break }
-        }
+    # If Silver row is clearly detected and Gold row above it is empty, Gold is 0
+    if ($null -ne $Parsed.SilverBalance -and $null -eq $Parsed.GoldBalance) {
+        $Parsed.GoldBalance = 0
     }
 
-    # Fallback: Combined 2-row padded crop if Silver is still missing
-    if ($null -eq $bestSilver) {
-        $attempts = @(
-            @{ WFactor = 1.04; TargetH = 135; HighContrast = $true },
-            @{ WFactor = 0.96; TargetH = 135; HighContrast = $false },
-            @{ WFactor = 1.04; TargetH = 115; HighContrast = $true }
-        )
-        foreach ($att in $attempts) {
-            $cropW = [int]($span * $att.WFactor)
-            $th = $att.TargetH
-            $cropBytes = [Win32Window]::PreparePaddedWalletCrop($Bitmap, $cropX, $cropY, $cropW, $cropH, $th, $pad, $att.HighContrast)
-            if (-not $cropBytes) { continue }
-
-            $cropLines = Invoke-OcrOnPngBytes $cropBytes
-            $midY = $pad + ($th * 0.46)
-            foreach ($cl in ($cropLines | Sort-Object Y)) {
-                $n = Parse-CleanNumber $cl.Text
-                if ($null -eq $n) { continue }
-                $lineCenterY = $cl.Y + ($cl.H * 0.5)
-                if ($lineCenterY -lt $midY) {
-                    if ($null -eq $bestGold) { $bestGold = $n }
-                } else {
-                    if ($null -eq $bestSilver -or $n -gt $bestSilver) { $bestSilver = $n }
-                }
-            }
-            if ($null -ne $bestSilver -and $bestSilver -ge 1000) { break }
-        }
-    }
-
-    if ($null -eq $bestSilver) { $bestSilver = $Parsed.SilverBalance }
-
-    # If Silver row is clearly detected and Gold row above it is empty (e.g. single digit "0"), Gold is 0
-    if ($null -ne $bestSilver -and $null -eq $bestGold) {
-        $bestGold = 0
-    }
-
-    $Parsed.GoldBalance = $bestGold
-    $Parsed.SilverBalance = $bestSilver
     return $Parsed
 }
 
@@ -561,7 +712,7 @@ if ($TestImage) {
 }
 
 # --- Live Background Watcher Mode ---
-Write-Host "[AlbionHub Watcher v1.8] Running (Windows Built-in OCR, passive, ToS-safe)"
+Write-Host "[AlbionHub Watcher v2.0] Running (Pixel Digit Matcher + Windows OCR, passive, ToS-safe)"
 Write-Host "[AlbionHub Watcher] Target: $Url | Server: $Server | Interval: ${IntervalSeconds}s"
 Write-Host "[AlbionHub Watcher] Open 'Get Gold!' in Albion Online to auto-sync your Wallet & Spread..."
 
