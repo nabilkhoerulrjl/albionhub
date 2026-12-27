@@ -110,14 +110,14 @@ export function GoldTickerHeader({
       {/* Row 1: Stockbit-Exact Hero (Left = AODP Last Price matching chart 1:1 | Right = Auto Buy/Sell + Actions) */}
       <div className="d-flex flex-wrap flex-lg-nowrap align-items-start justify-content-between gap-3">
         <div className="min-w-0">
-          <div className="d-flex flex-wrap align-items-center gap-2 mb-1">
+          <div className="d-flex flex-nowrap align-items-center gap-2 mb-1">
             <span className="gold-coin-icon flex-shrink-0">
               <i className="bi bi-coin" />
             </span>
             <div className="min-w-0">
-              <div className="d-flex flex-wrap align-items-center gap-2">
-                <h1 className="h5 mb-0 fw-bold">GOLD</h1>
-                <span className="text-body-secondary small d-none d-xl-inline">
+              <div className="d-flex flex-wrap align-items-center gap-1 gap-xxl-2">
+                <h1 className="h5 mb-0 fw-bold me-1">GOLD</h1>
+                <span className="text-body-secondary small d-none d-xxl-inline">
                   Albion Gold Exchange
                 </span>
                 <span className="badge text-bg-primary bg-opacity-10 text-primary border border-primary-subtle">
