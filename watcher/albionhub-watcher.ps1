@@ -301,13 +301,13 @@ function Enhance-WalletWithCrop($Bitmap, $Parsed) {
     $origY = [int]($yh.Y / $pass1Scale)
     $origH = [Math]::Max(10, [int]($yh.H / $pass1Scale))
 
-    # Crop right below "You have:" with generous width for 7-9 digit Silver balances (e.g. 5,207,863)
+    # Crop right below "You have:" (keep width tight so it never overlaps the chart on the right)
     $cropX = [Math]::Max(0, $origX - [int]($origH * 0.5))
     $cropY = [Math]::Max(0, $origY + [int]($origH * 0.7))
-    $cropW = [Math]::Max(240, [int]($origH * 18))
-    $cropH = [Math]::Max(110, [int]($origH * 9))
+    $cropW = [int]($origH * 14)
+    $cropH = [int]($origH * 7)
 
-    foreach ($scale in @(3, 4)) {
+    foreach ($scale in @(4, 3)) {
         $rawBytes = [Win32Window]::PrepareCropRaw($Bitmap, $cropX, $cropY, $cropW, $cropH, $scale)
         if (-not $rawBytes) { continue }
 
