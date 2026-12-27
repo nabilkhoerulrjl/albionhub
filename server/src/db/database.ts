@@ -4,7 +4,20 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import type { AlbionServerId } from '../config/servers.js';
-import { DEFAULT_LOCAL_USER_ID } from '../middleware/authContext.js';
+import { decryptSecret, encryptSecret, generateToken, sha256 } from '../utils/crypto.js';
+
+export interface PublicUserRecord {
+  id: string;
+  provider: 'local' | 'google';
+  email: string | null;
+  displayName: string;
+  avatarUrl: string | null;
+  createdAt: number;
+}
+
+export interface UserWithPasswordRecord extends PublicUserRecord {
+  passwordHash: string | null;
+}
 
 export interface GoldTick {
   timestamp: number; // UTC Unix seconds
@@ -106,10 +119,24 @@ export class AlbionDatabase {
         provider TEXT NOT NULL DEFAULT 'local',
         provider_id TEXT,
         email TEXT,
+        password_hash TEXT,
         display_name TEXT NOT NULL,
         avatar_url TEXT,
         created_at INTEGER NOT NULL
       );
+
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique
+        ON users (email) WHERE email IS NOT NULL;
+
+      CREATE TABLE IF NOT EXISTS sessions (
+        token_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        expires_at INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_sessions_user
+        ON sessions (user_id);
 
       CREATE TABLE IF NOT EXISTS gold_prices (
         server TEXT NOT NULL,
@@ -204,16 +231,11 @@ export class AlbionDatabase {
       );
     `);
 
-    // Seed default local owner so SSO-ready foreign keys work immediately
-    const nowSec = Math.floor(Date.now() / 1000);
-    this.db
-      .prepare(
-        `
-        INSERT OR IGNORE INTO users (id, provider, display_name, created_at)
-        VALUES (?, 'local', 'Local Owner', ?)
-      `
-      )
-      .run(DEFAULT_LOCAL_USER_ID, nowSec);
+    // Safe migration for existing databases created before password_hash column existed
+    const userCols = this.db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
+    if (!userCols.some((c) => c.name === 'password_hash')) {
+      this.db.exec('ALTER TABLE users ADD COLUMN password_hash TEXT;');
+    }
 
     // Ensure gold_prices remains 100% pure AODP hourly snapshots (remove any non-hourly manual ticks)
     const cleanup = this.db.prepare('DELETE FROM gold_prices WHERE (timestamp % 3600) != 0').run();
@@ -222,6 +244,150 @@ export class AlbionDatabase {
       this.refreshSyncStats('west', false);
       this.refreshSyncStats('europe', false);
     }
+
+    // Purge expired sessions on startup
+    const nowSec = Math.floor(Date.now() / 1000);
+    this.db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(nowSec);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Users & Sessions (Local + Google SSO)
+  // ---------------------------------------------------------------------------
+  private mapPublicUser(row: Record<string, unknown>): PublicUserRecord {
+    return {
+      id: String(row.id),
+      provider: (row.provider === 'google' ? 'google' : 'local') as 'local' | 'google',
+      email: row.email ? String(row.email) : null,
+      displayName: String(row.display_name),
+      avatarUrl: row.avatar_url ? String(row.avatar_url) : null,
+      createdAt: Number(row.created_at),
+    };
+  }
+
+  createLocalUser(input: {
+    email: string;
+    passwordHash: string;
+    displayName: string;
+  }): PublicUserRecord {
+    const id = crypto.randomUUID();
+    const nowSec = Math.floor(Date.now() / 1000);
+    const normalizedEmail = input.email.trim().toLowerCase();
+    this.db
+      .prepare(
+        `
+        INSERT INTO users (id, provider, email, password_hash, display_name, created_at)
+        VALUES (?, 'local', ?, ?, ?, ?)
+      `
+      )
+      .run(id, normalizedEmail, input.passwordHash, input.displayName.trim(), nowSec);
+
+    const row = this.db
+      .prepare('SELECT * FROM users WHERE id = ?')
+      .get(id) as Record<string, unknown>;
+    return this.mapPublicUser(row);
+  }
+
+  findUserByEmail(email: string): UserWithPasswordRecord | null {
+    const normalizedEmail = email.trim().toLowerCase();
+    const row = this.db
+      .prepare('SELECT * FROM users WHERE email = ?')
+      .get(normalizedEmail) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    return {
+      ...this.mapPublicUser(row),
+      passwordHash: row.password_hash ? String(row.password_hash) : null,
+    };
+  }
+
+  findOrCreateGoogleUser(input: {
+    providerId: string;
+    email: string;
+    displayName: string;
+    avatarUrl?: string | null;
+  }): PublicUserRecord {
+    const normalizedEmail = input.email.trim().toLowerCase();
+    const existingByProvider = this.db
+      .prepare("SELECT * FROM users WHERE provider = 'google' AND provider_id = ?")
+      .get(input.providerId) as Record<string, unknown> | undefined;
+
+    if (existingByProvider) {
+      this.db
+        .prepare('UPDATE users SET display_name = ?, avatar_url = ? WHERE id = ?')
+        .run(input.displayName.trim(), input.avatarUrl ?? null, String(existingByProvider.id));
+      const updated = this.db
+        .prepare('SELECT * FROM users WHERE id = ?')
+        .get(String(existingByProvider.id)) as Record<string, unknown>;
+      return this.mapPublicUser(updated);
+    }
+
+    const existingByEmail = this.db
+      .prepare('SELECT * FROM users WHERE email = ?')
+      .get(normalizedEmail) as Record<string, unknown> | undefined;
+
+    if (existingByEmail) {
+      this.db
+        .prepare(
+          "UPDATE users SET provider = 'google', provider_id = ?, avatar_url = COALESCE(?, avatar_url) WHERE id = ?"
+        )
+        .run(input.providerId, input.avatarUrl ?? null, String(existingByEmail.id));
+      const updated = this.db
+        .prepare('SELECT * FROM users WHERE id = ?')
+        .get(String(existingByEmail.id)) as Record<string, unknown>;
+      return this.mapPublicUser(updated);
+    }
+
+    const id = crypto.randomUUID();
+    const nowSec = Math.floor(Date.now() / 1000);
+    this.db
+      .prepare(
+        `
+        INSERT INTO users (id, provider, provider_id, email, display_name, avatar_url, created_at)
+        VALUES (?, 'google', ?, ?, ?, ?, ?)
+      `
+      )
+      .run(id, input.providerId, normalizedEmail, input.displayName.trim(), input.avatarUrl ?? null, nowSec);
+
+    const row = this.db
+      .prepare('SELECT * FROM users WHERE id = ?')
+      .get(id) as Record<string, unknown>;
+    return this.mapPublicUser(row);
+  }
+
+  createSession(userId: string, ttlSeconds = 30 * 24 * 3600): string {
+    const rawToken = generateToken(32);
+    const tokenHash = sha256(rawToken);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const expiresAt = nowSec + ttlSeconds;
+
+    this.db
+      .prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
+      .run(tokenHash, userId, expiresAt, nowSec);
+
+    return rawToken;
+  }
+
+  getUserBySessionToken(rawToken: string): PublicUserRecord | null {
+    if (!rawToken) return null;
+    const tokenHash = sha256(rawToken);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const row = this.db
+      .prepare(
+        `
+        SELECT u.*
+        FROM sessions s
+        JOIN users u ON u.id = s.user_id
+        WHERE s.token_hash = ? AND s.expires_at > ?
+      `
+      )
+      .get(tokenHash, nowSec) as Record<string, unknown> | undefined;
+
+    if (!row) return null;
+    return this.mapPublicUser(row);
+  }
+
+  deleteSession(rawToken: string): void {
+    if (!rawToken) return;
+    this.db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha256(rawToken));
   }
 
   // ---------------------------------------------------------------------------
@@ -388,7 +554,7 @@ export class AlbionDatabase {
       direction: row.direction as AlertDirection,
       targetPrice: Number(row.target_price),
       note: row.note ? String(row.note) : null,
-      webhookUrl: row.webhook_url ? String(row.webhook_url) : null,
+      webhookUrl: row.webhook_url ? decryptSecret(String(row.webhook_url)) : null,
       active: Boolean(row.active),
       triggeredAt: row.triggered_at !== null && row.triggered_at !== undefined ? Number(row.triggered_at) : null,
       createdAt: Number(row.created_at),
@@ -430,6 +596,10 @@ export class AlbionDatabase {
   }): PriceAlertRecord {
     const id = crypto.randomUUID();
     const nowSec = Math.floor(Date.now() / 1000);
+    const encryptedWebhook = input.webhookUrl?.trim()
+      ? encryptSecret(input.webhookUrl.trim())
+      : null;
+
     this.db
       .prepare(
         `
@@ -444,7 +614,7 @@ export class AlbionDatabase {
         input.direction,
         Math.round(input.targetPrice),
         input.note?.trim() || null,
-        input.webhookUrl?.trim() || null,
+        encryptedWebhook,
         nowSec
       );
 
@@ -667,21 +837,6 @@ export class AlbionDatabase {
   // Live Agent Quotes, Wallets & Tokens (SSO-ready)
   // ---------------------------------------------------------------------------
   getOrCreateAgentToken(userId: string): string {
-    const envOverride = process.env.AGENT_API_KEY?.trim();
-    if (envOverride && userId === DEFAULT_LOCAL_USER_ID) {
-      const nowSec = Math.floor(Date.now() / 1000);
-      this.db
-        .prepare(
-          `
-          INSERT INTO agent_tokens (user_id, token, created_at)
-          VALUES (?, ?, ?)
-          ON CONFLICT(user_id) DO UPDATE SET token = excluded.token
-        `
-        )
-        .run(userId, envOverride, nowSec);
-      return envOverride;
-    }
-
     const existing = this.db
       .prepare('SELECT token FROM agent_tokens WHERE user_id = ?')
       .get(userId) as { token: string } | undefined;
@@ -692,6 +847,21 @@ export class AlbionDatabase {
     const nowSec = Math.floor(Date.now() / 1000);
     this.db
       .prepare('INSERT INTO agent_tokens (user_id, token, created_at) VALUES (?, ?, ?)')
+      .run(userId, token, nowSec);
+    return token;
+  }
+
+  rotateAgentToken(userId: string): string {
+    const token = `ah_${crypto.randomBytes(20).toString('hex')}`;
+    const nowSec = Math.floor(Date.now() / 1000);
+    this.db
+      .prepare(
+        `
+        INSERT INTO agent_tokens (user_id, token, created_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET token = excluded.token, created_at = excluded.created_at
+      `
+      )
       .run(userId, token, nowSec);
     return token;
   }

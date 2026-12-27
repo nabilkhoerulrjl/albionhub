@@ -38,6 +38,12 @@ docker volume create "${VOLUME}" >/dev/null
 echo "[Deploy] Replacing container: ${NAME} on 127.0.0.1:${PORT} -> 3001"
 docker rm -f "${NAME}" >/dev/null 2>&1 || true
 
+ENV_FILE_ARG=()
+if [[ -f /etc/albionhub/env ]]; then
+  echo "[Deploy] Loading optional VPS env file: /etc/albionhub/env"
+  ENV_FILE_ARG=(--env-file /etc/albionhub/env)
+fi
+
 docker run -d \
   --name "${NAME}" \
   --restart unless-stopped \
@@ -50,6 +56,7 @@ docker run -d \
   -e "PORT=3001" \
   -e "DB_PATH=/app/data/albionhub.db" \
   -e "STATIC_DIR=/app/public" \
+  "${ENV_FILE_ARG[@]}" \
   "${IMAGE}" >/dev/null
 
 echo "[Deploy] Waiting for health check at http://127.0.0.1:${PORT}/api/health ..."

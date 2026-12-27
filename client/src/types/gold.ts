@@ -77,10 +77,25 @@ export interface UserWallet {
   updatedAt: number;
 }
 
+export interface AuthUser {
+  id: string;
+  provider: 'local' | 'google';
+  email: string | null;
+  displayName: string;
+  avatarUrl: string | null;
+  createdAt: number;
+}
+
+export interface AuthMeResponse {
+  user: AuthUser | null;
+  googleEnabled: boolean;
+}
+
 export interface AgentConfigResponse {
   server: AlbionServerId;
   agentToken: string;
   ingestPath: string;
+  downloadPath: string;
   liveQuote: GoldLiveQuote | null;
   wallet: UserWallet | null;
 }

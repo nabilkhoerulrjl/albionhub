@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { fetchAgentConfig, submitQuickInGameUpdate } from '../services/goldApi';
+import { fetchAgentConfig, rotateAgentKey, submitQuickInGameUpdate } from '../services/goldApi';
 import type {
   AgentConfigResponse,
   AlbionServerId,
@@ -31,6 +31,7 @@ export function QuickUpdateModal({
   const [tab, setTab] = useState<'watcher' | 'manual'>('watcher');
   const [config, setConfig] = useState<AgentConfigResponse | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
+  const [rotating, setRotating] = useState(false);
 
   const [goldBalance, setGoldBalance] = useState('');
   const [silverBalance, setSilverBalance] = useState('');
@@ -64,6 +65,16 @@ export function QuickUpdateModal({
       setTimeout(() => setCopied(null), 1800);
     } catch {
       // ignore clipboard errors
+    }
+  };
+
+  const handleRotateKey = async () => {
+    setRotating(true);
+    try {
+      const nextToken = await rotateAgentKey();
+      setConfig((prev) => (prev ? { ...prev, agentToken: nextToken } : prev));
+    } finally {
+      setRotating(false);
     }
   };
 
@@ -149,15 +160,34 @@ export function QuickUpdateModal({
             {tab === 'watcher' ? (
               <div className="d-flex flex-column gap-3">
                 <div className="small text-body-secondary">
-                  Runs passively on Windows 10/11 using built-in <strong>Windows OCR</strong> (zero
-                  extra installs, zero memory reading). Whenever you open{' '}
-                  <strong>&ldquo;Get Gold!&rdquo;</strong> in Albion Online, it automatically reads
-                  your Gold &amp; Silver balance + real Spread % and pushes them here!
+                  Download your pre-configured <strong>Windows OCR Auto Watcher (.zip)</strong> —
+                  contains your personal API key &amp; server URL ready to run. Just extract and
+                  double-click <code>start-watcher.bat</code>!
+                </div>
+
+                <div className="d-flex flex-wrap align-items-center gap-2">
+                  <a
+                    href={config?.downloadPath ?? `/api/agent/download?server=${server}`}
+                    className="btn btn-primary d-inline-flex align-items-center gap-2 fw-semibold"
+                  >
+                    <i className="bi bi-download" />
+                    Download Watcher (.zip)
+                  </a>
+                  <button
+                    type="button"
+                    className="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-1"
+                    disabled={rotating || !config}
+                    onClick={() => void handleRotateKey()}
+                    title="Invalidate old key and generate a new personal API key"
+                  >
+                    <i className="bi bi-arrow-repeat" />
+                    {rotating ? 'Rotating...' : 'Rotate API Key'}
+                  </button>
                 </div>
 
                 <div>
                   <label className="form-label small fw-semibold text-body-secondary mb-1">
-                    Run in PowerShell (from workspace root)
+                    Or run manually in PowerShell
                   </label>
                   <div className="input-group input-group-sm">
                     <input
@@ -168,7 +198,7 @@ export function QuickUpdateModal({
                     />
                     <button
                       type="button"
-                      className="btn btn-primary"
+                      className="btn btn-outline-primary"
                       onClick={() => void copyText('cmd', watcherCmd)}
                     >
                       {copied === 'cmd' ? 'Copied!' : 'Copy Cmd'}
@@ -190,7 +220,7 @@ export function QuickUpdateModal({
                   </div>
                   <div className="col-md-6">
                     <label className="form-label small fw-semibold text-body-secondary mb-1">
-                      API Key (<code>X-Agent-Key</code>)
+                      Personal API Key (<code>X-Agent-Key</code>)
                     </label>
                     <div className="input-group input-group-sm">
                       <input
@@ -208,12 +238,6 @@ export function QuickUpdateModal({
                       </button>
                     </div>
                   </div>
-                </div>
-
-                <div className="text-body-secondary small">
-                  <i className="bi bi-lightbulb text-warning me-1" />
-                  Or double-click <code>watcher\start-watcher.bat</code> after saving your key in{' '}
-                  <code>watcher\config.json</code>.
                 </div>
               </div>
             ) : (

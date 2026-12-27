@@ -4,7 +4,9 @@ import compression from 'compression';
 import cors from 'cors';
 import express from 'express';
 import { authContext } from './middleware/authContext.js';
+import { securityHeaders } from './middleware/security.js';
 import { agentRouter } from './routes/agentRoutes.js';
+import { authRouter } from './routes/authRoutes.js';
 import { goldRouter } from './routes/goldRoutes.js';
 import { syncScheduler } from './services/syncScheduler.js';
 
@@ -12,9 +14,11 @@ const PORT = Number(process.env.PORT) || 3001;
 const STATIC_DIR = process.env.STATIC_DIR ? path.resolve(process.env.STATIC_DIR) : null;
 
 const app = express();
+app.set('trust proxy', 1);
 
-app.use(cors());
-app.use(express.json());
+app.use(securityHeaders);
+app.use(cors({ origin: true, credentials: true }));
+app.use(express.json({ limit: '256kb' }));
 app.use(authContext);
 app.use(
   compression({
@@ -35,6 +39,7 @@ app.get('/api/health', (_req, res) => {
 });
 
 // Modular domain routes (ready for /api/market, /api/refining, /api/crafting)
+app.use('/api/auth', authRouter);
 app.use('/api/gold', goldRouter);
 app.use('/api/agent', agentRouter);
 

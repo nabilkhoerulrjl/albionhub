@@ -18,6 +18,7 @@ import { fetchGoldRange, fetchLatestGold } from './aodpClient.js';
 
 interface SseClient {
   id: number;
+  userId: string | null;
   server: AlbionServerId;
   res: Response;
 }
@@ -77,9 +78,9 @@ class SyncScheduler {
     return this.backfillRunning.has(server);
   }
 
-  addSseClient(server: AlbionServerId, res: Response): () => void {
+  addSseClient(server: AlbionServerId, res: Response, userId: string | null = null): () => void {
     const id = this.nextClientId++;
-    this.clients.set(id, { id, server, res });
+    this.clients.set(id, { id, userId, server, res });
 
     const syncState = db.getSyncState(server, this.isBackfillRunning(server));
     const latest = db.getLatestTick(server);
@@ -109,13 +110,29 @@ class SyncScheduler {
     }
   }
 
+  private broadcastToUser(
+    userId: string,
+    server: AlbionServerId,
+    event: string,
+    payload: unknown
+  ): void {
+    for (const client of this.clients.values()) {
+      if (client.server !== server || client.userId !== userId) continue;
+      try {
+        this.sendEvent(client.res, event, payload);
+      } catch {
+        this.clients.delete(client.id);
+      }
+    }
+  }
+
   broadcastLiveQuote(server: AlbionServerId, liveQuote: GoldLiveQuoteRecord): void {
     this.broadcast(server, 'live-quote', { server, liveQuote });
     void this.evaluateAlerts(server, liveQuote.midPrice);
   }
 
-  broadcastWalletUpdate(server: AlbionServerId, wallet: UserWalletRecord): void {
-    this.broadcast(server, 'wallet-update', { server, wallet });
+  broadcastWalletUpdate(userId: string, server: AlbionServerId, wallet: UserWalletRecord): void {
+    this.broadcastToUser(userId, server, 'wallet-update', { server, wallet });
   }
 
   async syncLatest(server: AlbionServerId, count = 48): Promise<{ inserted: number; latestPrice: number | null }> {
@@ -179,7 +196,7 @@ class SyncScheduler {
       const updated = db.markAlertTriggered(alert.id);
       if (!updated) continue;
 
-      this.broadcast(server, 'alert-triggered', {
+      this.broadcastToUser(updated.userId, server, 'alert-triggered', {
         server,
         currentPrice: latestPrice,
         alert: updated,

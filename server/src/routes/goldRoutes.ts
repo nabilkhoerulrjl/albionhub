@@ -1,6 +1,12 @@
 import { Router } from 'express';
 import { ALBION_SERVERS, SERVER_ORDER, parseServer } from '../config/servers.js';
-import { db, type AlertDirection, type TradeSide } from '../db/database.js';
+import {
+  DEFAULT_SPREAD_PERCENT,
+  db,
+  type AlertDirection,
+  type TradeSide,
+} from '../db/database.js';
+import { requireAuth } from '../middleware/authContext.js';
 import {
   aggregateToCandles,
   buildLineSeries,
@@ -57,14 +63,23 @@ goldRouter.get('/chart', (req, res) => {
   const sma7d = computeSmaSeries(ticksWithWarmup, 24 * 7, fromTs);
   const sma14d = computeSmaSeries(ticksWithWarmup, 24 * 14, fromTs);
   const sma30d = computeSmaSeries(ticksWithWarmup, 24 * 30, fromTs);
-  const calibration = db.getCalibration(req.userId, server);
+  const calibration = req.userId
+    ? db.getCalibration(req.userId, server)
+    : {
+        userId: 'guest',
+        server,
+        spreadPercent: DEFAULT_SPREAD_PERCENT,
+        lastIngameBuy: null,
+        lastIngameSell: null,
+        calibratedAt: null,
+      };
   const latestSma30d = sma30d.length > 0 ? sma30d[sma30d.length - 1].value : null;
   const summary = computeSummary(ticks, latestTick, {
     spreadPercent: calibration.spreadPercent,
     sma30dCurrent: latestSma30d,
   });
   const syncState = db.getSyncState(server, syncScheduler.isBackfillRunning(server));
-  const wallet = db.getWallet(req.userId, server);
+  const wallet = req.userId ? db.getWallet(req.userId, server) : null;
 
   res.json({
     server,
@@ -85,7 +100,7 @@ goldRouter.get('/chart', (req, res) => {
   });
 });
 
-goldRouter.post('/calibration', (req, res) => {
+goldRouter.post('/calibration', requireAuth, (req, res) => {
   const server = parseServer(req.body?.server ?? req.query.server);
   const ingameBuy = Number(req.body?.ingameBuy);
   const ingameSell = Number(req.body?.ingameSell);
@@ -99,11 +114,11 @@ goldRouter.post('/calibration', (req, res) => {
     return;
   }
 
-  const calibration = db.upsertCalibration(req.userId, server, ingameBuy, ingameSell);
+  const calibration = db.upsertCalibration(req.userId!, server, ingameBuy, ingameSell);
   res.json({ ok: true, calibration });
 });
 
-goldRouter.post('/quick-update', (req, res) => {
+goldRouter.post('/quick-update', requireAuth, (req, res) => {
   const server = parseServer(req.body?.server ?? req.query.server);
   const nowSec = Math.floor(Date.now() / 1000);
 
@@ -115,7 +130,7 @@ goldRouter.post('/quick-update', (req, res) => {
   const ingameSell = Number(req.body?.ingameSell);
 
   if (Number.isFinite(spreadPercent) && spreadPercent >= 0 && spreadPercent <= 10) {
-    calibration = db.setCalibrationSpread(req.userId, server, spreadPercent);
+    calibration = db.setCalibrationSpread(req.userId!, server, spreadPercent);
   } else if (
     Number.isFinite(ingameBuy) &&
     Number.isFinite(ingameSell) &&
@@ -123,7 +138,7 @@ goldRouter.post('/quick-update', (req, res) => {
     ingameSell > 0 &&
     ingameBuy >= ingameSell
   ) {
-    calibration = db.upsertCalibration(req.userId, server, ingameBuy, ingameSell);
+    calibration = db.upsertCalibration(req.userId!, server, ingameBuy, ingameSell);
   }
 
   const hasGold = typeof req.body?.goldBalance === 'number' && Number.isFinite(req.body.goldBalance);
@@ -132,14 +147,14 @@ goldRouter.post('/quick-update', (req, res) => {
 
   if (hasGold || hasSilver) {
     wallet = db.upsertWallet({
-      userId: req.userId,
+      userId: req.userId!,
       server,
       characterName: null,
       goldBalance: hasGold ? req.body.goldBalance : undefined,
       silverBalance: hasSilver ? req.body.silverBalance : undefined,
       updatedAt: nowSec,
     });
-    syncScheduler.broadcastWalletUpdate(server, wallet);
+    syncScheduler.broadcastWalletUpdate(req.userId!, server, wallet);
   }
 
   if (!calibration && !wallet) {
@@ -161,7 +176,7 @@ goldRouter.get('/stream', (req, res) => {
   res.setHeader('X-Accel-Buffering', 'no');
   res.flushHeaders();
 
-  const cleanup = syncScheduler.addSseClient(server, res);
+  const cleanup = syncScheduler.addSseClient(server, res, req.userId);
 
   req.on('close', () => {
     cleanup();
@@ -192,15 +207,15 @@ goldRouter.post('/sync', async (req, res) => {
 });
 
 // -----------------------------------------------------------------------------
-// Price Alerts (SQLite persisted, scoped by req.userId)
+// Price Alerts (SQLite persisted, strictly scoped by authenticated req.userId)
 // -----------------------------------------------------------------------------
-goldRouter.get('/alerts', (req, res) => {
+goldRouter.get('/alerts', requireAuth, (req, res) => {
   const server = parseServer(req.query.server);
-  const alerts = db.listAlerts(req.userId, server);
+  const alerts = db.listAlerts(req.userId!, server);
   res.json({ server, alerts });
 });
 
-goldRouter.post('/alerts', (req, res) => {
+goldRouter.post('/alerts', requireAuth, (req, res) => {
   const server = parseServer(req.body?.server ?? req.query.server);
   const direction = req.body?.direction as AlertDirection;
   const targetPrice = Number(req.body?.targetPrice);
@@ -226,7 +241,7 @@ goldRouter.post('/alerts', (req, res) => {
   }
 
   const alert = db.createAlert({
-    userId: req.userId,
+    userId: req.userId!,
     server,
     direction,
     targetPrice,
@@ -237,8 +252,8 @@ goldRouter.post('/alerts', (req, res) => {
   res.status(201).json({ alert });
 });
 
-goldRouter.patch('/alerts/:id/rearm', (req, res) => {
-  const alert = db.rearmAlert(req.userId, req.params.id);
+goldRouter.patch('/alerts/:id/rearm', requireAuth, (req, res) => {
+  const alert = db.rearmAlert(req.userId!, String(req.params.id));
   if (!alert) {
     res.status(404).json({ error: 'Alert not found.' });
     return;
@@ -246,8 +261,8 @@ goldRouter.patch('/alerts/:id/rearm', (req, res) => {
   res.json({ alert });
 });
 
-goldRouter.delete('/alerts/:id', (req, res) => {
-  const deleted = db.deleteAlert(req.userId, req.params.id);
+goldRouter.delete('/alerts/:id', requireAuth, (req, res) => {
+  const deleted = db.deleteAlert(req.userId!, String(req.params.id));
   if (!deleted) {
     res.status(404).json({ error: 'Alert not found.' });
     return;
@@ -256,11 +271,11 @@ goldRouter.delete('/alerts/:id', (req, res) => {
 });
 
 // -----------------------------------------------------------------------------
-// Gold Trade Journal (SQLite persisted, scoped by req.userId)
+// Gold Trade Journal (SQLite persisted, strictly scoped by authenticated req.userId)
 // -----------------------------------------------------------------------------
-goldRouter.get('/trades', (req, res) => {
+goldRouter.get('/trades', requireAuth, (req, res) => {
   const server = parseServer(req.query.server);
-  const trades = db.listTrades(req.userId, server);
+  const trades = db.listTrades(req.userId!, server);
   const latest = db.getLatestTick(server);
   const portfolio = computePortfolioSummary(trades, latest?.price ?? null);
 
@@ -272,7 +287,7 @@ goldRouter.get('/trades', (req, res) => {
   });
 });
 
-goldRouter.post('/trades', (req, res) => {
+goldRouter.post('/trades', requireAuth, (req, res) => {
   const server = parseServer(req.body?.server ?? req.query.server);
   const side = req.body?.side as TradeSide;
   const goldAmount = Number(req.body?.goldAmount);
@@ -294,7 +309,7 @@ goldRouter.post('/trades', (req, res) => {
   }
 
   const trade = db.createTrade({
-    userId: req.userId,
+    userId: req.userId!,
     server,
     side,
     goldAmount,
@@ -303,15 +318,15 @@ goldRouter.post('/trades', (req, res) => {
     note,
   });
 
-  const trades = db.listTrades(req.userId, server);
+  const trades = db.listTrades(req.userId!, server);
   const latest = db.getLatestTick(server);
   const portfolio = computePortfolioSummary(trades, latest?.price ?? null);
 
   res.status(201).json({ trade, portfolio });
 });
 
-goldRouter.delete('/trades/:id', (req, res) => {
-  const deleted = db.deleteTrade(req.userId, req.params.id);
+goldRouter.delete('/trades/:id', requireAuth, (req, res) => {
+  const deleted = db.deleteTrade(req.userId!, String(req.params.id));
   if (!deleted) {
     res.status(404).json({ error: 'Trade not found.' });
     return;

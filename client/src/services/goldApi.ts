@@ -2,6 +2,8 @@ import type {
   AgentConfigResponse,
   AlbionServerId,
   AlertDirection,
+  AuthMeResponse,
+  AuthUser,
   CandleIntervalId,
   GoldChartResponse,
   GoldLiveQuote,
@@ -15,6 +17,61 @@ import type {
   TradesResponse,
   UserWallet,
 } from '../types/gold';
+
+// -----------------------------------------------------------------------------
+// Authentication API
+// -----------------------------------------------------------------------------
+export async function fetchAuthMe(): Promise<AuthMeResponse> {
+  const res = await fetch('/api/auth/me');
+  if (!res.ok) return { user: null, googleEnabled: false };
+  return (await res.json()) as AuthMeResponse;
+}
+
+export async function registerAccount(input: {
+  email: string;
+  displayName: string;
+  password: string;
+}): Promise<AuthUser> {
+  const res = await fetch('/api/auth/register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const data = (await res.json()) as { user?: AuthUser; error?: string };
+  if (!res.ok || !data.user) {
+    throw new Error(data.error ?? `Registration failed (HTTP ${res.status})`);
+  }
+  return data.user;
+}
+
+export async function loginAccount(input: {
+  email: string;
+  password: string;
+}): Promise<AuthUser> {
+  const res = await fetch('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const data = (await res.json()) as { user?: AuthUser; error?: string };
+  if (!res.ok || !data.user) {
+    throw new Error(data.error ?? `Sign in failed (HTTP ${res.status})`);
+  }
+  return data.user;
+}
+
+export async function logoutAccount(): Promise<void> {
+  await fetch('/api/auth/logout', { method: 'POST' });
+}
+
+export async function rotateAgentKey(): Promise<string> {
+  const res = await fetch('/api/agent/rotate-key', { method: 'POST' });
+  const data = (await res.json()) as { agentToken?: string; error?: string };
+  if (!res.ok || !data.agentToken) {
+    throw new Error(data.error ?? `Failed to rotate key (HTTP ${res.status})`);
+  }
+  return data.agentToken;
+}
 
 export async function fetchGoldChart(
   server: AlbionServerId,

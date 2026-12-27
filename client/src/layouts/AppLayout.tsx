@@ -3,6 +3,7 @@ import { useState } from 'react';
 import {
   SERVER_OPTIONS,
   type AlbionServerId,
+  type AuthUser,
   type ThemeMode,
 } from '../types/gold';
 
@@ -12,6 +13,9 @@ interface AppLayoutProps {
   theme: ThemeMode;
   onToggleTheme: () => void;
   sseConnected: boolean;
+  user: AuthUser | null;
+  onOpenAuth: () => void;
+  onLogout: () => void;
   children: ReactNode;
 }
 
@@ -21,6 +25,9 @@ export function AppLayout({
   theme,
   onToggleTheme,
   sseConnected,
+  user,
+  onOpenAuth,
+  onLogout,
   children,
 }: AppLayoutProps) {
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -90,6 +97,47 @@ export function AppLayout({
           >
             <i className={`bi ${theme === 'dark' ? 'bi-sun-fill' : 'bi-moon-stars-fill'}`} />
           </button>
+
+          {/* Auth User Menu / Sign In */}
+          {user ? (
+            <div className="d-inline-flex align-items-center gap-2 ps-2 border-start" style={{ borderColor: 'var(--hairline)' }}>
+              {user.avatarUrl ? (
+                <img
+                  src={user.avatarUrl}
+                  alt={user.displayName}
+                  width={26}
+                  height={26}
+                  className="rounded-circle"
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                <span
+                  className="rounded-circle bg-primary bg-opacity-10 text-primary d-inline-flex align-items-center justify-content-center fw-bold"
+                  style={{ width: '26px', height: '26px', fontSize: '0.75rem' }}
+                >
+                  {user.displayName.charAt(0).toUpperCase()}
+                </span>
+              )}
+              <span className="small fw-semibold d-none d-lg-inline">{user.displayName}</span>
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-secondary py-0 px-2"
+                onClick={onLogout}
+                title="Sign out"
+              >
+                <i className="bi bi-box-arrow-right" />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-sm btn-primary d-inline-flex align-items-center gap-1"
+              onClick={onOpenAuth}
+            >
+              <i className="bi bi-person-circle" />
+              <span>Sign In</span>
+            </button>
+          )}
         </div>
       </header>
 

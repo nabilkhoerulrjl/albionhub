@@ -1,5 +1,5 @@
 metis-v1.0.0
-watcher
+watcher/config.json
 deploy
 Jenkinsfile
 **/node_modules

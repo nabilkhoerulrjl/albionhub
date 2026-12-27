@@ -21,6 +21,7 @@ import {
   DEFAULT_INTERVAL_BY_TIMEFRAME,
   type AlbionServerId,
   type AlertDirection,
+  type AuthUser,
   type CandleIntervalId,
   type ChartMode,
   type GoldChartResponse,
@@ -37,12 +38,16 @@ import {
 interface GoldMarketPageProps {
   server: AlbionServerId;
   theme: ThemeMode;
+  user: AuthUser | null;
+  onRequireAuth: () => void;
   onSseConnectionChange: (connected: boolean) => void;
 }
 
 export function GoldMarketPage({
   server,
   theme,
+  user,
+  onRequireAuth,
   onSseConnectionChange,
 }: GoldMarketPageProps) {
   const [timeframe, setTimeframe] = useState<TimeframeId>('1D');
@@ -84,6 +89,10 @@ export function GoldMarketPage({
 
   const loadAlerts = useCallback(
     async (signal?: AbortSignal) => {
+      if (!user) {
+        setAlerts([]);
+        return;
+      }
       try {
         const list = await fetchPriceAlerts(server, signal);
         setAlerts(list);
@@ -91,11 +100,16 @@ export function GoldMarketPage({
         if ((err as Error).name === 'AbortError') return;
       }
     },
-    [server]
+    [server, user]
   );
 
   const loadTrades = useCallback(
     async (signal?: AbortSignal) => {
+      if (!user) {
+        setTrades([]);
+        setPortfolio(null);
+        return;
+      }
       try {
         const res = await fetchGoldTrades(server, signal);
         setTrades(res.trades);
@@ -104,14 +118,14 @@ export function GoldMarketPage({
         if ((err as Error).name === 'AbortError') return;
       }
     },
-    [server]
+    [server, user]
   );
 
   useEffect(() => {
     const controller = new AbortController();
     void loadChart(controller.signal, false);
     return () => controller.abort();
-  }, [loadChart]);
+  }, [loadChart, user]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -120,7 +134,7 @@ export function GoldMarketPage({
     return () => controller.abort();
   }, [loadAlerts, loadTrades]);
 
-  // Subscribe to SSE live updates & server-side alert triggers
+  // Subscribe to SSE live updates & per-user alerts/wallet updates (reconnect on user change)
   useEffect(() => {
     const unsubscribe = subscribeGoldStream(server, {
       onConnectionChange: onSseConnectionChange,
@@ -160,7 +174,7 @@ export function GoldMarketPage({
       unsubscribe();
       onSseConnectionChange(false);
     };
-  }, [server, loadChart, loadAlerts, loadTrades, onSseConnectionChange]);
+  }, [server, user, loadChart, loadAlerts, loadTrades, onSseConnectionChange]);
 
   const handleTimeframeChange = (nextTf: TimeframeId) => {
     setTimeframe(nextTf);
@@ -281,7 +295,7 @@ export function GoldMarketPage({
         refreshing={refreshing}
         refreshNotice={refreshNotice}
         onManualRefresh={() => void handleManualRefresh()}
-        onOpenQuickUpdate={() => setAgentModalOpen(true)}
+        onOpenQuickUpdate={() => (user ? setAgentModalOpen(true) : onRequireAuth())}
       />
 
       <GoldChart
@@ -309,27 +323,59 @@ export function GoldMarketPage({
           <ProfitCalculatorCard
             currentPrice={currentPrice}
             calibratedSpreadSilver={data?.summary.spreadSilver ?? null}
-            onQuickLogBuy={(goldAmount, pricePerGold, note) =>
-              handleAddTrade({ side: 'buy', goldAmount, pricePerGold, note })
-            }
+            onQuickLogBuy={async (goldAmount, pricePerGold, note) => {
+              if (!user) {
+                onRequireAuth();
+                return;
+              }
+              await handleAddTrade({ side: 'buy', goldAmount, pricePerGold, note });
+            }}
           />
-          <PriceAlertsPanel
-            server={server}
-            currentPrice={currentPrice}
-            alerts={alerts}
-            onCreateAlert={handleCreateAlert}
-            onRearmAlert={handleRearmAlert}
-            onDeleteAlert={handleDeleteAlert}
-          />
+          {user ? (
+            <PriceAlertsPanel
+              server={server}
+              currentPrice={currentPrice}
+              alerts={alerts}
+              onCreateAlert={handleCreateAlert}
+              onRearmAlert={handleRearmAlert}
+              onDeleteAlert={handleDeleteAlert}
+            />
+          ) : (
+            <section className="metis-card p-3 text-center">
+              <i className="bi bi-bell-fill text-primary fs-4 d-block mb-2" />
+              <h2 className="h6 fw-bold mb-1">Price Alerts &amp; Discord Notifications</h2>
+              <p className="text-body-secondary small mb-3">
+                Sign in to set private Buy/Sell targets plotted on your chart and receive Discord alerts 24/7.
+              </p>
+              <button type="button" className="btn btn-sm btn-primary" onClick={onRequireAuth}>
+                Sign In to Set Alerts
+              </button>
+            </section>
+          )}
         </div>
         <div className="col-lg-7">
-          <TradeJournalCard
-            currentPrice={currentPrice}
-            portfolio={portfolio}
-            trades={trades}
-            onAddTrade={handleAddTrade}
-            onDeleteTrade={handleDeleteTrade}
-          />
+          {user ? (
+            <TradeJournalCard
+              currentPrice={currentPrice}
+              portfolio={portfolio}
+              trades={trades}
+              onAddTrade={handleAddTrade}
+              onDeleteTrade={handleDeleteTrade}
+            />
+          ) : (
+            <section className="metis-card p-4 h-100 d-flex flex-column align-items-center justify-content-center text-center">
+              <i className="bi bi-journal-bookmark-fill text-success fs-2 mb-2" />
+              <h2 className="h6 fw-bold mb-1">My Gold Trade Journal &amp; Personal Wallet</h2>
+              <p className="text-body-secondary small mb-3" style={{ maxWidth: '400px' }}>
+                Sign in or create a free account to track your Gold Buy/Sell history, Average Entry,
+                live Unrealized P/L, and download your personalized Windows OCR Watcher.
+              </p>
+              <button type="button" className="btn btn-primary btn-sm" onClick={onRequireAuth}>
+                <i className="bi bi-person-circle me-1" />
+                Sign In / Create Account
+              </button>
+            </section>
+          )}
         </div>
       </div>
 

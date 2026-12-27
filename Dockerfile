@@ -34,6 +34,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 
 COPY --from=server-builder /app/server/dist ./dist
 COPY --from=client-builder /app/client/dist ./public
+COPY watcher/albionhub-watcher.ps1 watcher/start-watcher.bat ./watcher/
 RUN mkdir -p /app/data && chown -R node:node /app/data
 
 USER node
