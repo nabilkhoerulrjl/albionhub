@@ -64,9 +64,9 @@ public static class Win32Window {
     public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
 
     // Converts dark Albion UI text (white/silver/gold on dark bg) into crisp dark-on-white
-    // for high-accuracy Windows Built-in OCR.
+    // for high-accuracy Windows Built-in OCR (upscales 2x up to WinRT OCR 4096px limit).
     public static byte[] PrepareForOcr(Bitmap src) {
-        int scale = src.Width < 1400 ? 2 : 1;
+        int scale = (src.Width <= 2000 && src.Height <= 2000) ? 2 : 1;
         int w = src.Width * scale;
         int h = src.Height * scale;
         using (var dst = new Bitmap(w, h, PixelFormat.Format32bppArgb)) {
@@ -85,11 +85,11 @@ public static class Win32Window {
                 int gVal = buf[i + 1];
                 int r = buf[i + 2];
                 int lum = (r * 30 + gVal * 59 + b * 11) / 100;
-                // Invert & stretch contrast so bright text becomes crisp black on white
+                // Invert & stretch contrast gently so thin silver/gold numerals stay crisp black on white
                 int inv = 255 - lum;
-                if (inv > 175) inv = 255;
-                else if (inv < 80) inv = 0;
-                else inv = (inv - 80) * 255 / 95;
+                if (inv > 195) inv = 255;
+                else if (inv < 70) inv = 0;
+                else inv = (inv - 70) * 255 / 125;
                 buf[i] = (byte)inv;
                 buf[i + 1] = (byte)inv;
                 buf[i + 2] = (byte)inv;
@@ -202,15 +202,17 @@ function Parse-GetGoldOcr($Lines) {
     $buyGold = $null
     $sellGold = $null
 
-    # 1. Wallet: below "You have"
+    # 1. Wallet: below "You have" (scale search box proportionally with line height)
     $youHave = $Lines | Where-Object { $_.Text -match "You have" } | Select-Object -First 1
     if ($youHave) {
+        $maxDy = [Math]::Max(260, $youHave.H * 9)
+        $maxDx = [Math]::Max(220, $youHave.H * 8)
         $candidates = $Lines | Where-Object {
             $_.Y -gt ($youHave.Y + 4) -and
-            $_.Y -lt ($youHave.Y + 180) -and
-            [Math]::Abs($_.X - $youHave.X) -lt 160 -and
+            $_.Y -lt ($youHave.Y + $maxDy) -and
+            [Math]::Abs($_.X - $youHave.X) -lt $maxDx -and
             ($_.Text -match '\d') -and
-            ($_.Text -notmatch 'Purchase|Gold Market|24\s*h|18\s*h')
+            ($_.Text -notmatch 'Purchase|Gold Market|24\s*h|18\s*h|12\s*h|6\s*h')
         } | Sort-Object Y
 
         $nums = @()
@@ -225,10 +227,12 @@ function Parse-GetGoldOcr($Lines) {
     # 2. Buy Gold with Silver
     $buyAnchor = $Lines | Where-Object { $_.Text -match "Buy Gold" } | Select-Object -First 1
     if ($buyAnchor) {
+        $maxDy = [Math]::Max(220, $buyAnchor.H * 8)
+        $maxDx = [Math]::Max(240, $buyAnchor.H * 9)
         $buyCand = $Lines | Where-Object {
             $_.Y -gt ($buyAnchor.Y + 4) -and
-            $_.Y -lt ($buyAnchor.Y + 150) -and
-            [Math]::Abs($_.X - $buyAnchor.X) -lt 180 -and
+            $_.Y -lt ($buyAnchor.Y + $maxDy) -and
+            [Math]::Abs($_.X - $buyAnchor.X) -lt $maxDx -and
             ($_.Text -match '\d[\d,\.]{2,}')
         } | Sort-Object Y | Select-Object -First 1
         if ($buyCand) {
@@ -240,10 +244,12 @@ function Parse-GetGoldOcr($Lines) {
     # 3. Sell Gold for Silver
     $sellAnchor = $Lines | Where-Object { $_.Text -match "Sell Gold" } | Select-Object -First 1
     if ($sellAnchor) {
+        $maxDy = [Math]::Max(220, $sellAnchor.H * 8)
+        $maxDx = [Math]::Max(240, $sellAnchor.H * 9)
         $sellCand = $Lines | Where-Object {
             $_.Y -gt ($sellAnchor.Y + 4) -and
-            $_.Y -lt ($sellAnchor.Y + 150) -and
-            [Math]::Abs($_.X - $sellAnchor.X) -lt 180 -and
+            $_.Y -lt ($sellAnchor.Y + $maxDy) -and
+            [Math]::Abs($_.X - $sellAnchor.X) -lt $maxDx -and
             ($_.Text -match '\d[\d,\.]{2,}')
         } | Sort-Object Y | Select-Object -First 1
         if ($sellCand) {
@@ -312,7 +318,7 @@ if ($TestImage) {
         exit 1
     }
     Write-Host "OCR_PARSED: Gold=$($parsed.GoldBalance) | Silver=$($parsed.SilverBalance) | Buy=$($parsed.LiveGoldBuy) | Sell=$($parsed.LiveGoldSell)"
-    if ($ApiKey) { Send-AlbionHubSync $parsed }
+    if ($ApiKey) { $null = Send-AlbionHubSync $parsed }
     exit 0
 }
 
