@@ -2,7 +2,8 @@ import { useState, type FormEvent } from 'react';
 import type { GoldTrade, PortfolioSummary, TradeSide } from '../types/gold';
 
 interface TradeJournalCardProps {
-  currentPrice: number | null;
+  buyAskPrice: number | null;
+  sellBidPrice: number | null;
   portfolio: PortfolioSummary | null;
   trades: GoldTrade[];
   onAddTrade: (input: {
@@ -29,7 +30,8 @@ function formatDate(unixSec: number): string {
 }
 
 export function TradeJournalCard({
-  currentPrice,
+  buyAskPrice,
+  sellBidPrice,
   portfolio,
   trades,
   onAddTrade,
@@ -72,6 +74,8 @@ export function TradeJournalCard({
   const unrealized = portfolio?.unrealizedPnl ?? 0;
   const realized = portfolio?.realizedPnl ?? 0;
 
+  const suggestedPrice = side === 'buy' ? buyAskPrice : sellBidPrice;
+
   return (
     <section className="metis-card p-3 h-100 d-flex flex-column">
       <div className="d-flex align-items-center justify-content-between mb-3">
@@ -84,14 +88,16 @@ export function TradeJournalCard({
             Tracks your Gold holdings, average entry, and live P/L
           </div>
         </div>
-        {currentPrice && (
+        {suggestedPrice && (
           <button
             type="button"
             className="btn btn-sm btn-outline-secondary py-0 px-2"
             style={{ fontSize: '0.74rem' }}
-            onClick={() => setPricePerGold(String(currentPrice))}
+            onClick={() => setPricePerGold(String(suggestedPrice))}
           >
-            Fill Current Price
+            {side === 'buy'
+              ? `Fill Buy Ask (${suggestedPrice.toLocaleString('en-US')})`
+              : `Fill Sell Bid (${suggestedPrice.toLocaleString('en-US')})`}
           </button>
         )}
       </div>

@@ -1,53 +1,42 @@
 import { useEffect, useState } from 'react';
 
 interface ProfitCalculatorCardProps {
-  currentPrice: number | null;
-  calibratedSpreadSilver: number | null;
+  buyAskPrice: number | null;
   onQuickLogBuy: (goldAmount: number, pricePerGold: number, note: string) => Promise<void>;
 }
 
 export function ProfitCalculatorCard({
-  currentPrice,
-  calibratedSpreadSilver,
+  buyAskPrice,
   onQuickLogBuy,
 }: ProfitCalculatorCardProps) {
   const [goldAmount, setGoldAmount] = useState('500');
   const [buyPrice, setBuyPrice] = useState('');
   const [sellPrice, setSellPrice] = useState('');
-  const [spreadBuffer, setSpreadBuffer] = useState('50');
+  const [spreadBuffer, setSpreadBuffer] = useState('0');
   const [logging, setLogging] = useState(false);
 
-  // Sync calibrated server spread into calculator buffer
+  // Pre-fill buy (using live Buy Gold Ask) & target sell once price arrives
   useEffect(() => {
-    if (calibratedSpreadSilver !== null && calibratedSpreadSilver >= 0) {
-      setSpreadBuffer(String(calibratedSpreadSilver));
+    if (buyAskPrice && !buyPrice) {
+      setBuyPrice(String(buyAskPrice));
+      setSellPrice(String(Math.round(buyAskPrice * 1.05)));
     }
-  }, [calibratedSpreadSilver]);
-
-  // Pre-fill buy & target sell once live price arrives if still empty
-  useEffect(() => {
-    if (currentPrice && !buyPrice) {
-      setBuyPrice(String(currentPrice));
-      setSellPrice(String(Math.round(currentPrice * 1.05)));
-    }
-  }, [currentPrice, buyPrice]);
+  }, [buyAskPrice, buyPrice]);
 
   const qty = Math.max(0, Number(goldAmount) || 0);
   const buy = Math.max(0, Number(buyPrice) || 0);
   const sell = Math.max(0, Number(sellPrice) || 0);
-  const spread = Math.max(0, Number(spreadBuffer) || 0);
+  const slippage = Math.max(0, Number(spreadBuffer) || 0);
 
-  const effectiveBuyPerGold = buy + Math.round(spread / 2);
-  const effectiveSellPerGold = Math.max(0, sell - Math.floor(spread / 2));
-
-  const totalCapital = qty * effectiveBuyPerGold;
+  const totalCapital = qty * buy;
+  const effectiveSellPerGold = Math.max(0, sell - slippage);
   const totalProceeds = qty * effectiveSellPerGold;
   const netProfit = totalProceeds - totalCapital;
   const roiPct = totalCapital > 0 ? (netProfit / totalCapital) * 100 : 0;
-  const breakEvenSell = buy + spread;
+  const breakEvenSell = buy + slippage;
 
   const applyPreset = (pct: number) => {
-    const base = buy > 0 ? buy : currentPrice ?? 0;
+    const base = buy > 0 ? buy : buyAskPrice ?? 0;
     if (base > 0) {
       setSellPrice(String(Math.round(base * (1 + pct / 100))));
     }
@@ -72,17 +61,17 @@ export function ProfitCalculatorCard({
             Profit &amp; Loss Calculator
           </h2>
           <div className="text-body-secondary" style={{ fontSize: '0.75rem' }}>
-            Includes realistic in-game Buy/Sell spread buffer
+            Uses Buy Gold (Ask) for capital &amp; Target Sell (Bid) for proceeds
           </div>
         </div>
-        {currentPrice && (
+        {buyAskPrice && (
           <button
             type="button"
             className="btn btn-sm btn-outline-secondary py-0 px-2"
             style={{ fontSize: '0.74rem' }}
-            onClick={() => setBuyPrice(String(currentPrice))}
+            onClick={() => setBuyPrice(String(buyAskPrice))}
           >
-            Use Current ({currentPrice.toLocaleString('en-US')})
+            Use Buy Ask ({buyAskPrice.toLocaleString('en-US')})
           </button>
         )}
       </div>
@@ -102,9 +91,9 @@ export function ProfitCalculatorCard({
         <div className="col-6">
           <label
             className="form-label small text-body-secondary mb-1"
-            title="Estimated silver gap between instant Buy and instant Sell in Albion Online"
+            title="Optional extra Silver buffer per Gold for price slippage (0 = exact Ask/Bid calculation)"
           >
-            Spread Buffer (Silver) <i className="bi bi-info-circle" />
+            Extra Slippage (Silver) <i className="bi bi-info-circle" />
           </label>
           <input
             type="number"
@@ -116,7 +105,7 @@ export function ProfitCalculatorCard({
         </div>
 
         <div className="col-6">
-          <label className="form-label small text-body-secondary mb-1">Buy Price (Silver / Gold)</label>
+          <label className="form-label small text-body-secondary mb-1">Buy Price (Ask)</label>
           <input
             type="number"
             className="form-control form-control-sm font-mono"

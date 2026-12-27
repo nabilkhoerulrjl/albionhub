@@ -321,8 +321,7 @@ export function GoldMarketPage({
       <div className="row g-3 mt-1">
         <div className="col-lg-5">
           <ProfitCalculatorCard
-            currentPrice={currentPrice}
-            calibratedSpreadSilver={data?.summary.spreadSilver ?? null}
+            buyAskPrice={data?.summary.estimatedBuyPrice ?? currentPrice}
             onQuickLogBuy={async (goldAmount, pricePerGold, note) => {
               if (!user) {
                 onRequireAuth();
@@ -356,7 +355,8 @@ export function GoldMarketPage({
         <div className="col-lg-7">
           {user ? (
             <TradeJournalCard
-              currentPrice={currentPrice}
+              buyAskPrice={data?.summary.estimatedBuyPrice ?? currentPrice}
+              sellBidPrice={data?.summary.estimatedSellPrice ?? currentPrice}
               portfolio={portfolio}
               trades={trades}
               onAddTrade={handleAddTrade}
