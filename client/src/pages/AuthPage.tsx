@@ -70,10 +70,8 @@ export function AuthPage({
           <i className="bi bi-hexagon-fill" />
         </div>
 
-        <h1 className="auth-title text-center mb-1">Albion Online Hub</h1>
-        <p className="auth-subtitle text-center mb-4">
-          Market Analysis &amp; Crafting Optimization
-        </p>
+        <h1 className="auth-title text-center mb-1">AlbionHub</h1>
+        <p className="auth-subtitle text-center mb-4">Economy Suite</p>
 
         <form onSubmit={(e) => void handleSubmit(e)} className="d-flex flex-column gap-3">
           {mode === 'register' && (
