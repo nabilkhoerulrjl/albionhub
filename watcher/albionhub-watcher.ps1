@@ -301,33 +301,39 @@ function Enhance-WalletWithCrop($Bitmap, $Parsed) {
     $origY = [int]($yh.Y / $pass1Scale)
     $origH = [Math]::Max(10, [int]($yh.H / $pass1Scale))
 
-    # Crop right below "You have:" (shifted slightly right to skip coin icons as well as full box)
+    # Crop right below "You have:" with generous width for 7-9 digit Silver balances (e.g. 5,207,863)
     $cropX = [Math]::Max(0, $origX - [int]($origH * 0.5))
-    $cropY = [Math]::Max(0, $origY + [int]($origH * 0.8))
-    $cropW = [int]($origH * 14)
-    $cropH = [int]($origH * 7)
+    $cropY = [Math]::Max(0, $origY + [int]($origH * 0.7))
+    $cropW = [Math]::Max(240, [int]($origH * 18))
+    $cropH = [Math]::Max(110, [int]($origH * 9))
 
-    $rawBytes = [Win32Window]::PrepareCropRaw($Bitmap, $cropX, $cropY, $cropW, $cropH, 4)
-    if (-not $rawBytes) { return $Parsed }
+    foreach ($scale in @(3, 4)) {
+        $rawBytes = [Win32Window]::PrepareCropRaw($Bitmap, $cropX, $cropY, $cropW, $cropH, $scale)
+        if (-not $rawBytes) { continue }
 
-    $cropLines = Invoke-OcrOnPngBytes $rawBytes
-    $nums = @()
-    foreach ($cl in ($cropLines | Sort-Object Y)) {
-        if ($cl.Text -match 'Purchase|Gold Market|You have') { continue }
-        $n = Parse-CleanNumber $cl.Text
-        if ($null -ne $n) {
-            $nums += [PSCustomObject]@{ Value = $n; Y = $cl.Y }
+        $cropLines = Invoke-OcrOnPngBytes $rawBytes
+        $nums = @()
+        foreach ($cl in ($cropLines | Sort-Object Y)) {
+            if ($cl.Text -match 'Purchase|Gold Market|You have') { continue }
+            $n = Parse-CleanNumber $cl.Text
+            if ($null -ne $n) {
+                $nums += [PSCustomObject]@{ Value = $n; Y = $cl.Y }
+            }
         }
-    }
 
-    if ($nums.Count -ge 2) {
-        if ($null -eq $Parsed.GoldBalance)   { $Parsed.GoldBalance = $nums[0].Value }
-        if ($null -eq $Parsed.SilverBalance) { $Parsed.SilverBalance = $nums[1].Value }
-    } elseif ($nums.Count -eq 1) {
-        if ($null -ne $Parsed.GoldBalance -and $null -eq $Parsed.SilverBalance -and $nums[0].Value -ne $Parsed.GoldBalance) {
-            $Parsed.SilverBalance = $nums[0].Value
-        } elseif ($null -eq $Parsed.GoldBalance) {
-            $Parsed.GoldBalance = $nums[0].Value
+        if ($nums.Count -ge 2) {
+            if ($null -eq $Parsed.GoldBalance)   { $Parsed.GoldBalance = $nums[0].Value }
+            if ($null -eq $Parsed.SilverBalance) { $Parsed.SilverBalance = $nums[1].Value }
+        } elseif ($nums.Count -eq 1) {
+            if ($null -ne $Parsed.GoldBalance -and $null -eq $Parsed.SilverBalance -and $nums[0].Value -ne $Parsed.GoldBalance) {
+                $Parsed.SilverBalance = $nums[0].Value
+            } elseif ($null -eq $Parsed.GoldBalance) {
+                $Parsed.GoldBalance = $nums[0].Value
+            }
+        }
+
+        if ($null -ne $Parsed.GoldBalance -and $null -ne $Parsed.SilverBalance) {
+            break
         }
     }
 
@@ -390,7 +396,7 @@ if ($TestImage) {
 }
 
 # --- Live Background Watcher Mode ---
-Write-Host "[AlbionHub Watcher] Running (Windows Built-in OCR, passive, ToS-safe)"
+Write-Host "[AlbionHub Watcher v1.2] Running (Windows Built-in OCR, passive, ToS-safe)"
 Write-Host "[AlbionHub Watcher] Target: $Url | Server: $Server | Interval: ${IntervalSeconds}s"
 Write-Host "[AlbionHub Watcher] Open 'Get Gold!' in Albion Online to auto-sync your Wallet & Spread..."
 
