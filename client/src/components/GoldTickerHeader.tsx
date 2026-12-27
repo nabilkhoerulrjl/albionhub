@@ -108,16 +108,18 @@ export function GoldTickerHeader({
   return (
     <section className="metis-card p-3 mb-3">
       {/* Row 1: Stockbit-Exact Hero (Left = AODP Last Price matching chart 1:1 | Right = Auto Buy/Sell + Actions) */}
-      <div className="d-flex flex-wrap align-items-start justify-content-between gap-3">
-        <div>
+      <div className="d-flex flex-wrap flex-lg-nowrap align-items-start justify-content-between gap-3">
+        <div className="min-w-0">
           <div className="d-flex flex-wrap align-items-center gap-2 mb-1">
-            <span className="gold-coin-icon">
+            <span className="gold-coin-icon flex-shrink-0">
               <i className="bi bi-coin" />
             </span>
-            <div>
+            <div className="min-w-0">
               <div className="d-flex flex-wrap align-items-center gap-2">
                 <h1 className="h5 mb-0 fw-bold">GOLD</h1>
-                <span className="text-body-secondary small">Albion Gold Exchange</span>
+                <span className="text-body-secondary small d-none d-xl-inline">
+                  Albion Gold Exchange
+                </span>
                 <span className="badge text-bg-primary bg-opacity-10 text-primary border border-primary-subtle">
                   {serverInfo?.label ?? 'Asia (East)'}
                 </span>
@@ -131,10 +133,13 @@ export function GoldTickerHeader({
           </div>
 
           <div className="d-flex flex-wrap align-items-baseline gap-2 mt-2">
-            <span className="ticker-price-main font-mono" style={{ fontSize: '2.15rem' }}>
+            <span
+              className="ticker-price-main font-mono"
+              style={{ fontSize: 'clamp(1.75rem, 2.2vw, 2.15rem)' }}
+            >
               {formatSilver(summary?.currentPrice)}
             </span>
-            <span className="text-body-secondary fw-semibold" style={{ fontSize: '0.9rem' }}>
+            <span className="text-body-secondary fw-semibold" style={{ fontSize: '0.88rem' }}>
               Silver / Gold
             </span>
             <span
@@ -164,24 +169,24 @@ export function GoldTickerHeader({
         </div>
 
         {/* Right: 100% Auto-Synced Est. Buy/Sell (AODP +/- Spread) + Wallet & Watcher Button */}
-        <div className="d-flex flex-wrap align-items-stretch gap-2">
+        <div className="d-flex flex-wrap flex-sm-nowrap align-items-stretch gap-2 flex-shrink-0">
           <div
             className="stat-chip"
             style={{
               backgroundColor: 'var(--bullish-soft)',
               borderColor: 'rgba(34, 197, 94, 0.3)',
-              minWidth: '150px',
+              minWidth: '132px',
             }}
             title="Auto-calculated Buy Gold price (AODP Avg + half calibrated spread %)"
           >
             <div className="d-flex align-items-center justify-content-between gap-1">
-              <span className="stat-label" style={{ color: 'var(--bullish)' }}>
+              <span className="stat-label text-nowrap" style={{ color: 'var(--bullish)' }}>
                 Buy Gold (Ask)
               </span>
               <span
                 className="badge"
                 style={{
-                  fontSize: '0.62rem',
+                  fontSize: '0.6rem',
                   backgroundColor: 'rgba(22, 163, 74, 0.2)',
                   color: 'var(--bullish)',
                 }}
@@ -199,18 +204,18 @@ export function GoldTickerHeader({
             style={{
               backgroundColor: 'var(--bearish-soft)',
               borderColor: 'rgba(239, 68, 68, 0.3)',
-              minWidth: '150px',
+              minWidth: '132px',
             }}
             title="Auto-calculated Sell Gold price (AODP Avg - half calibrated spread %)"
           >
             <div className="d-flex align-items-center justify-content-between gap-1">
-              <span className="stat-label" style={{ color: 'var(--bearish)' }}>
+              <span className="stat-label text-nowrap" style={{ color: 'var(--bearish)' }}>
                 Sell Gold (Bid)
               </span>
               <span
                 className="badge"
                 style={{
-                  fontSize: '0.62rem',
+                  fontSize: '0.6rem',
                   backgroundColor: 'rgba(220, 38, 38, 0.2)',
                   color: 'var(--bearish)',
                 }}
@@ -223,10 +228,10 @@ export function GoldTickerHeader({
             </div>
           </div>
 
-          <div className="d-flex flex-column gap-1">
+          <div className="d-flex flex-column gap-1 flex-shrink-0">
             <button
               type="button"
-              className="btn btn-sm btn-primary d-inline-flex align-items-center justify-content-center gap-1 flex-fill"
+              className="btn btn-sm btn-primary d-inline-flex align-items-center justify-content-center gap-1 flex-fill text-nowrap"
               onClick={onOpenQuickUpdate}
               title="Auto Screen Watcher setup & Manual Wallet / Spread settings"
             >
@@ -235,7 +240,7 @@ export function GoldTickerHeader({
             </button>
             <button
               type="button"
-              className="btn btn-sm btn-outline-secondary d-inline-flex align-items-center justify-content-center gap-1 flex-fill"
+              className="btn btn-sm btn-outline-secondary d-inline-flex align-items-center justify-content-center gap-1 flex-fill text-nowrap"
               onClick={onManualRefresh}
               disabled={refreshing}
               title="Refresh latest AODP data"

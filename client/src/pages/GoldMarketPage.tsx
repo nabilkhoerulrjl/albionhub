@@ -391,19 +391,23 @@ export function GoldMarketPage({
       />
 
       <footer
-        className="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-3 px-1 text-body-secondary"
+        className="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-3 px-1 pb-2 text-body-secondary"
         style={{ fontSize: '0.76rem' }}
       >
         <div>
-          SQLite Archive:{' '}
-          <strong className="font-mono">
-            {(syncState?.totalRecords ?? 0).toLocaleString('en-US')}
-          </strong>{' '}
-          snapshots
-          {oldestDateLabel ? ` (since ${oldestDateLabel})` : ''}
+          Made with <span aria-label="love">❤️</span> by{' '}
+          <a
+            href="https://terastangkastech.my.id/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-decoration-none fw-semibold"
+          >
+            Teras Tangkas
+          </a>
         </div>
         <div>
-          Scroll to zoom • Drag to pan • Auto-syncs every 5 minutes via AODP
+          {oldestDateLabel ? `History since ${oldestDateLabel} • ` : ''}
+          Scroll to zoom • Drag to pan • Auto-syncs via AODP
         </div>
       </footer>
     </div>

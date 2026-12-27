@@ -76,7 +76,7 @@ export function PriceAlertsPanel({
             Price Alerts
           </h2>
           <div className="text-body-secondary" style={{ fontSize: '0.75rem' }}>
-            Saved in database • Plotted as target lines on chart
+            Plotted as target lines on chart • Browser &amp; Discord alerts
           </div>
         </div>
 

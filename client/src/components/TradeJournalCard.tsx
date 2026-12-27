@@ -81,7 +81,7 @@ export function TradeJournalCard({
             My Gold Trade Journal
           </h2>
           <div className="text-body-secondary" style={{ fontSize: '0.75rem' }}>
-            Persisted in SQLite • Tracks holdings, average entry, and live P/L
+            Tracks your Gold holdings, average entry, and live P/L
           </div>
         </div>
         {currentPrice && (
