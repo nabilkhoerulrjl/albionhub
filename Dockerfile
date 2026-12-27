@@ -6,6 +6,7 @@ COPY client/package.json client/package-lock.json ./
 RUN npm ci
 
 COPY client/index.html client/tsconfig.json client/vite.config.ts ./
+COPY client/public ./public
 COPY client/src ./src
 RUN npm run build
 

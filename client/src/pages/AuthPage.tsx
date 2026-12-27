@@ -65,21 +65,9 @@ export function AuthPage({
       </button>
 
       <div className="auth-card">
-        {/* Stylized 'A' Emblem */}
+        {/* AlbionHub Blue Hexagon Brand Logo */}
         <div className="auth-emblem mx-auto mb-3" aria-hidden="true">
-          <svg width="28" height="28" viewBox="0 0 32 32" fill="none">
-            <defs>
-              <linearGradient id="albionA" x1="6" y1="4" x2="26" y2="28" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stopColor="#f8fafc" />
-                <stop offset="55%" stopColor="#cbd5e1" />
-                <stop offset="100%" stopColor="#64748b" />
-              </linearGradient>
-            </defs>
-            <path
-              d="M16 4L6 27H10.2L12.6 21.2H19.4L21.8 27H26L16 4ZM13.9 18L16 12.6L18.1 18H13.9Z"
-              fill="url(#albionA)"
-            />
-          </svg>
+          <i className="bi bi-hexagon-fill" />
         </div>
 
         <h1 className="auth-title text-center mb-1">Albion Online Hub</h1>
