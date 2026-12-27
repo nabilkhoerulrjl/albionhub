@@ -215,18 +215,43 @@ pipeline {
                 docker image prune -f --filter "label=app=${APP_NAME}" || true
             '''
             script {
-                // Branch main/master otomatis masuk ke prod, selain itu ke stg-dev
                 def isProd = (env.BRANCH_NAME == 'main' || env.BRANCH_NAME == 'master')
                 def credId = isProd ? 'discord-webhook-prod' : 'discord-webhook-stg-dev'
                 def envLabel = isProd ? 'PRODUCTION' : 'STAGING / DEV'
+                def status = currentBuild.currentResult ?: 'SUCCESS'
+
+                // Ambil info Git langsung dari workspace
+                def commitId = sh(script: "git rev-parse --short HEAD 2>/dev/null || echo 'unknown'", returnStdout: true).trim()
+                def commitMsg = sh(script: "git log -1 --pretty=format:'%s [%an]' 2>/dev/null || echo 'N/A'", returnStdout: true).trim()
+                def changedFiles = sh(script: "git diff-tree --no-commit-id --name-status -r HEAD 2>/dev/null | head -n 5 || true", returnStdout: true).trim()
+
+                // Waktu WIB & durasi build
+                def buildTime = sh(script: "TZ='Asia/Jakarta' date '+%Y-%m-%d %H:%M:%S WIB'", returnStdout: true).trim()
+                def duration = currentBuild.durationString.replace(' and counting', '')
+
+                // Pastikan URL selalu pakai domain Jenkins
+                def buildUrl = (env.BUILD_URL ?: '').replaceFirst(/^https?:\/\/[^\/]+/, 'https://jenkins.qwerty.ai.id')
+                def consoleUrl = "${buildUrl}console"
+
+                def filesBlock = changedFiles ? "\n**Files Changed (top 5):**\n```\n${changedFiles}\n```" : ''
+                def deployLine = env.DEPLOY_URL ? "\n**App URL:** ${env.DEPLOY_URL}" : ''
+
+                def desc = """**Status:** `${status}` | **Env:** ${envLabel}
+**Branch:** `${env.BRANCH_NAME ?: 'default'}` | **Commit:** `${commitId}`
+
+**Changes:**
+• ${commitMsg}${filesBlock}${deployLine}
+
+**Duration:** ${duration} | **Time:** ${buildTime}
+**Logs:** [View Console Output](${consoleUrl})"""
 
                 withCredentials([string(credentialsId: credId, variable: 'DISCORD_WEBHOOK')]) {
                     discordSend(
-                        title: "${env.JOB_NAME} #${env.BUILD_NUMBER}",
-                        description: "**Branch:** `${env.BRANCH_NAME ?: 'default'}`\n**Env:** ${envLabel}\n**Status:** ${currentBuild.currentResult}",
+                        title: "${env.JOB_NAME} #${env.BUILD_NUMBER} — ${status}",
+                        description: desc,
                         footer: "Teras Tangkas CI/CD",
-                        link: env.BUILD_URL,
-                        result: currentBuild.currentResult,
+                        link: buildUrl,
+                        result: status,
                         webhookURL: env.DISCORD_WEBHOOK
                     )
                 }
