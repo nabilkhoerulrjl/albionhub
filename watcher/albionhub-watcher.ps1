@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$Url = "http://localhost:8080/api/agent/ingest",
     [string]$ApiKey = "",
     [ValidateSet("east", "west", "europe")]
@@ -333,12 +333,10 @@ function Enhance-WalletWithCrop($Bitmap, $Parsed) {
     $cropW = [int]($origH * 14)
     $cropH = [int]($origH * 7)
 
-    # Try gentle-invert 3x/4x and raw 4x/3x on the wallet box
+    # Use raw color 4x (then 3x fallback) on the wallet box — avoids inverted coin icons being misread as digits
     $attempts = @(
-        @{ Scale = 3; Invert = $true },
         @{ Scale = 4; Invert = $false },
-        @{ Scale = 3; Invert = $false },
-        @{ Scale = 4; Invert = $true }
+        @{ Scale = 3; Invert = $false }
     )
 
     $debugSummary = @()
@@ -348,7 +346,7 @@ function Enhance-WalletWithCrop($Bitmap, $Parsed) {
 
         $cropLines = Invoke-OcrOnPngBytes $cropBytes
         $rawTexts = ($cropLines | ForEach-Object { $_.Text }) -join " | "
-        $debugSummary += "s$($att.Scale)i$([int]$att.Invert)=[$rawTexts]"
+        $debugSummary += "s$($att.Scale)=[$rawTexts]"
 
         $nums = @()
         foreach ($cl in ($cropLines | Sort-Object Y)) {
@@ -360,8 +358,21 @@ function Enhance-WalletWithCrop($Bitmap, $Parsed) {
         }
 
         if ($nums.Count -ge 2) {
-            if ($null -eq $Parsed.GoldBalance)   { $Parsed.GoldBalance = $nums[0].Value }
-            if ($null -eq $Parsed.SilverBalance) { $Parsed.SilverBalance = $nums[1].Value }
+            # If we already know GoldBalance from Pass 1, locate it and take the line strictly below it as Silver
+            if ($null -ne $Parsed.GoldBalance) {
+                $goldIdx = -1
+                for ($idx = 0; $idx -lt $nums.Count; $idx++) {
+                    if ($nums[$idx].Value -eq $Parsed.GoldBalance) { $goldIdx = $idx; break }
+                }
+                if ($goldIdx -ge 0 -and ($goldIdx + 1) -lt $nums.Count) {
+                    $Parsed.SilverBalance = $nums[$goldIdx + 1].Value
+                } elseif ($nums[1].Value -ne $Parsed.GoldBalance) {
+                    $Parsed.SilverBalance = $nums[1].Value
+                }
+            } else {
+                $Parsed.GoldBalance = $nums[0].Value
+                $Parsed.SilverBalance = $nums[1].Value
+            }
         } elseif ($nums.Count -eq 1) {
             if ($null -ne $Parsed.GoldBalance -and $null -eq $Parsed.SilverBalance -and $nums[0].Value -ne $Parsed.GoldBalance) {
                 $Parsed.SilverBalance = $nums[0].Value
@@ -438,7 +449,7 @@ if ($TestImage) {
 }
 
 # --- Live Background Watcher Mode ---
-Write-Host "[AlbionHub Watcher v1.3] Running (Windows Built-in OCR, passive, ToS-safe)"
+Write-Host "[AlbionHub Watcher v1.4] Running (Windows Built-in OCR, passive, ToS-safe)"
 Write-Host "[AlbionHub Watcher] Target: $Url | Server: $Server | Interval: ${IntervalSeconds}s"
 Write-Host "[AlbionHub Watcher] Open 'Get Gold!' in Albion Online to auto-sync your Wallet & Spread..."
 
