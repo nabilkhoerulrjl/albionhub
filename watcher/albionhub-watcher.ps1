@@ -10,6 +10,13 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# Ensure TLS 1.2 is enabled for HTTPS endpoints in Windows PowerShell 5.1
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+} catch {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+}
+
 # Load config.json next to script if ApiKey not passed
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $configPath = Join-Path $scriptDir "config.json"
@@ -260,7 +267,7 @@ function Parse-GetGoldOcr($Lines) {
 function Send-AlbionHubSync($Parsed) {
     if (-not $ApiKey) {
         Write-Host "[Watcher] Dry-run (no -ApiKey provided): Gold=$($Parsed.GoldBalance) Silver=$($Parsed.SilverBalance) Buy=$($Parsed.LiveGoldBuy) Sell=$($Parsed.LiveGoldSell)"
-        return
+        return $true
     }
 
     $bodyObj = @{
@@ -278,8 +285,10 @@ function Send-AlbionHubSync($Parsed) {
     try {
         $res = Invoke-RestMethod -Method Post -Uri $Url -Headers @{ "X-Agent-Key" = $ApiKey } -ContentType "application/json" -Body $json -TimeoutSec 8
         Write-Host "[$(Get-Date -Format 'HH:mm:ss')] Synced -> Gold=$($Parsed.GoldBalance) | Silver=$($Parsed.SilverBalance) | Spread=$($res.calibration.spreadPercent)%"
+        return $true
     } catch {
         Write-Warning "[$(Get-Date -Format 'HH:mm:ss')] Sync failed: $($_.Exception.Message)"
+        return $false
     }
 }
 
@@ -339,8 +348,10 @@ while ($true) {
                         if ($parsed) {
                             $sig = "$($parsed.GoldBalance)|$($parsed.SilverBalance)|$($parsed.LiveGoldBuy)|$($parsed.LiveGoldSell)"
                             if ($sig -ne $lastSignature) {
-                                $lastSignature = $sig
-                                Send-AlbionHubSync $parsed
+                                $ok = Send-AlbionHubSync $parsed
+                                if ($ok) {
+                                    $lastSignature = $sig
+                                }
                             }
                         }
                     }
