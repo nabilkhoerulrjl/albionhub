@@ -104,15 +104,16 @@ public static class Win32Window {
             }
         }
     }
-    public static byte[] PreparePaddedWalletCrop(Bitmap src, int x, int y, int width, int height, int scale, int pad, bool highContrast) {
+    public static byte[] PreparePaddedWalletCrop(Bitmap src, int x, int y, int width, int height, int targetHeight, int pad, bool highContrast) {
         if (x < 0) x = 0;
         if (y < 0) y = 0;
         if (x + width > src.Width) width = src.Width - x;
         if (y + height > src.Height) height = src.Height - y;
         if (width <= 10 || height <= 10) return null;
 
-        int sw = width * scale;
-        int sh = height * scale;
+        double ratio = (double)targetHeight / (double)height;
+        int sw = Math.Max(20, (int)Math.Round(width * ratio));
+        int sh = targetHeight;
         int totalW = sw + pad * 2;
         int totalH = sh + pad * 2;
         using (var dst = new Bitmap(totalW, totalH, PixelFormat.Format32bppArgb)) {
@@ -150,6 +151,71 @@ public static class Win32Window {
             }
             Marshal.Copy(buf, 0, data.Scan0, byteCount);
             dst.UnlockBits(data);
+
+            using (var ms = new MemoryStream()) {
+                dst.Save(ms, ImageFormat.Png);
+                return ms.ToArray();
+            }
+        }
+    }
+    // Crops a single wallet row and draws a crisp synthetic anchor word ("Silver" / "Gold")
+    // to its left so Windows Built-in OCR never drops thin isolated numbers like "1,971,521".
+    public static byte[] PrepareAnchoredRowCrop(Bitmap src, int x, int y, int width, int height, int targetHeight, string anchorWord, bool highContrast) {
+        if (x < 0) x = 0;
+        if (y < 0) y = 0;
+        if (x + width > src.Width) width = src.Width - x;
+        if (y + height > src.Height) height = src.Height - y;
+        if (width <= 10 || height <= 8) return null;
+
+        int pad = 28;
+        int prefixW = 145;
+        double ratio = (double)targetHeight / (double)height;
+        int tw = Math.Max(20, (int)Math.Round(width * ratio));
+        int th = targetHeight;
+        int totalW = prefixW + tw + pad * 2;
+        int totalH = th + pad * 2;
+
+        using (var dst = new Bitmap(totalW, totalH, PixelFormat.Format32bppArgb)) {
+            using (var g = Graphics.FromImage(dst)) {
+                g.Clear(Color.White);
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.DrawImage(src, new Rectangle(pad + prefixW, pad, tw, th), new Rectangle(x, y, width, height), GraphicsUnit.Pixel);
+            }
+
+            var rect = new Rectangle(pad + prefixW, pad, tw, th);
+            var data = dst.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+            int stride = Math.Abs(data.Stride);
+            int byteCount = stride * th;
+            byte[] buf = new byte[byteCount];
+            Marshal.Copy(data.Scan0, buf, 0, byteCount);
+            int bgCut = highContrast ? 48 : 60;
+            int fgCut = highContrast ? 115 : 185;
+            int range = fgCut - bgCut;
+            for (int row = 0; row < th; row++) {
+                int rowOff = row * stride;
+                for (int col = 0; col < tw; col++) {
+                    int i = rowOff + col * 4;
+                    int b = buf[i];
+                    int gVal = buf[i + 1];
+                    int r = buf[i + 2];
+                    int lum = (r * 30 + gVal * 59 + b * 11) / 100;
+                    int v;
+                    if (lum <= bgCut) v = 255;
+                    else if (lum >= fgCut) v = 0;
+                    else v = (fgCut - lum) * 255 / range;
+                    buf[i] = (byte)v;
+                    buf[i + 1] = (byte)v;
+                    buf[i + 2] = (byte)v;
+                    buf[i + 3] = 255;
+                }
+            }
+            Marshal.Copy(buf, 0, data.Scan0, byteCount);
+            dst.UnlockBits(data);
+
+            using (var g = Graphics.FromImage(dst))
+            using (var font = new Font("Arial", 24, FontStyle.Bold)) {
+                g.DrawString(anchorWord, font, Brushes.Black, pad + 6, pad + (th / 6));
+            }
 
             using (var ms = new MemoryStream()) {
                 dst.Save(ms, ImageFormat.Png);
@@ -354,53 +420,80 @@ function Enhance-WalletWithCrop($Bitmap, $Parsed) {
     }
 
     # Try tight width (0.96x) first; if Silver is still missing or truncated (<1000), widen to 1.25x & try 3x/4x/2x
-    $cropX = $origX + [int]($span * 0.19)
+    $cropX = $origX + [int]($span * 0.16)
     $cropY = $origY + [int]($span * 0.18)
     $cropH = [int]($span * 0.62)
     $pad = 32
 
     $bestGold = $Parsed.GoldBalance
-    $bestSilver = $Parsed.SilverBalance
+    $bestSilver = $null
 
-    $attempts = @(
-        @{ WFactor = 1.04; Scale = 3; HighContrast = $true },
-        @{ WFactor = 0.96; Scale = 3; HighContrast = $false },
-        @{ WFactor = 1.04; Scale = 3; HighContrast = $false },
-        @{ WFactor = 0.96; Scale = 2; HighContrast = $false },
-        @{ WFactor = 1.04; Scale = 2; HighContrast = $true }
-    )
-
-    foreach ($att in $attempts) {
-        $cropW = [int]($span * $att.WFactor)
-        $sc = $att.Scale
-        $cropBytes = [Win32Window]::PreparePaddedWalletCrop($Bitmap, $cropX, $cropY, $cropW, $cropH, $sc, $pad, $att.HighContrast)
-        if (-not $cropBytes) { continue }
-
-        $cropLines = Invoke-OcrOnPngBytes $cropBytes
-        $midY = $pad + ($cropH * $sc * 0.46)
-
-        $foundGold = $null
-        $foundSilver = $null
-        foreach ($cl in ($cropLines | Sort-Object Y)) {
-            $n = Parse-CleanNumber $cl.Text
-            if ($null -eq $n) { continue }
-            $lineCenterY = $cl.Y + ($cl.H * 0.5)
-            if ($lineCenterY -lt $midY) {
-                if ($null -eq $foundGold) { $foundGold = $n }
-            } else {
-                if ($null -eq $foundSilver -or $n -gt $foundSilver) { $foundSilver = $n }
+    # Primary: Dedicated Silver row crop with synthetic "Silver" anchor word (defeats Windows OCR dropping isolated digits)
+    $silverY = $origY + [int]($span * 0.44)
+    $silverH = [int]($span * 0.34)
+    $silverW = [int]($span * 1.12)
+    foreach ($hc in @($true, $false)) {
+        $rowBytes = [Win32Window]::PrepareAnchoredRowCrop($Bitmap, $cropX, $silverY, $silverW, $silverH, 64, "Silver", $hc)
+        if (-not $rowBytes) { continue }
+        $rowLines = Invoke-OcrOnPngBytes $rowBytes
+        foreach ($rl in $rowLines) {
+            if ($rl.Text -match '^\s*Silver\s*$') { continue }
+            $n = Parse-CleanNumber ($rl.Text -replace '(?i)Silver', '')
+            if ($null -ne $n -and ($null -eq $bestSilver -or $n -gt $bestSilver)) {
+                $bestSilver = $n
             }
         }
+        if ($null -ne $bestSilver -and $bestSilver -ge 1000) { break }
+    }
 
-        if ($null -ne $foundGold) { $bestGold = $foundGold }
-        if ($null -ne $foundSilver -and ($null -eq $bestSilver -or $foundSilver -gt $bestSilver)) {
-            $bestSilver = $foundSilver
-        }
-
-        if ($null -ne $bestGold -and $null -ne $bestSilver -and $bestSilver -ge 1000) {
-            break
+    # Dedicated Gold row crop if Pass 1 did not already find Gold
+    if ($null -eq $bestGold) {
+        $goldY = $origY + [int]($span * 0.16)
+        $goldH = [int]($span * 0.30)
+        $goldW = [int]($span * 0.96)
+        foreach ($hc in @($true, $false)) {
+            $rowBytes = [Win32Window]::PrepareAnchoredRowCrop($Bitmap, $cropX, $goldY, $goldW, $goldH, 64, "Gold", $hc)
+            if (-not $rowBytes) { continue }
+            $rowLines = Invoke-OcrOnPngBytes $rowBytes
+            foreach ($rl in $rowLines) {
+                if ($rl.Text -match '^\s*Gold\s*$') { continue }
+                $n = Parse-CleanNumber ($rl.Text -replace '(?i)Gold', '')
+                if ($null -ne $n) { $bestGold = $n; break }
+            }
+            if ($null -ne $bestGold) { break }
         }
     }
+
+    # Fallback: Combined 2-row padded crop if Silver is still missing
+    if ($null -eq $bestSilver) {
+        $attempts = @(
+            @{ WFactor = 1.04; TargetH = 135; HighContrast = $true },
+            @{ WFactor = 0.96; TargetH = 135; HighContrast = $false },
+            @{ WFactor = 1.04; TargetH = 115; HighContrast = $true }
+        )
+        foreach ($att in $attempts) {
+            $cropW = [int]($span * $att.WFactor)
+            $th = $att.TargetH
+            $cropBytes = [Win32Window]::PreparePaddedWalletCrop($Bitmap, $cropX, $cropY, $cropW, $cropH, $th, $pad, $att.HighContrast)
+            if (-not $cropBytes) { continue }
+
+            $cropLines = Invoke-OcrOnPngBytes $cropBytes
+            $midY = $pad + ($th * 0.46)
+            foreach ($cl in ($cropLines | Sort-Object Y)) {
+                $n = Parse-CleanNumber $cl.Text
+                if ($null -eq $n) { continue }
+                $lineCenterY = $cl.Y + ($cl.H * 0.5)
+                if ($lineCenterY -lt $midY) {
+                    if ($null -eq $bestGold) { $bestGold = $n }
+                } else {
+                    if ($null -eq $bestSilver -or $n -gt $bestSilver) { $bestSilver = $n }
+                }
+            }
+            if ($null -ne $bestSilver -and $bestSilver -ge 1000) { break }
+        }
+    }
+
+    if ($null -eq $bestSilver) { $bestSilver = $Parsed.SilverBalance }
 
     # If Silver row is clearly detected and Gold row above it is empty (e.g. single digit "0"), Gold is 0
     if ($null -ne $bestSilver -and $null -eq $bestGold) {
@@ -468,7 +561,7 @@ if ($TestImage) {
 }
 
 # --- Live Background Watcher Mode ---
-Write-Host "[AlbionHub Watcher v1.7] Running (Windows Built-in OCR, passive, ToS-safe)"
+Write-Host "[AlbionHub Watcher v1.8] Running (Windows Built-in OCR, passive, ToS-safe)"
 Write-Host "[AlbionHub Watcher] Target: $Url | Server: $Server | Interval: ${IntervalSeconds}s"
 Write-Host "[AlbionHub Watcher] Open 'Get Gold!' in Albion Online to auto-sync your Wallet & Spread..."
 
