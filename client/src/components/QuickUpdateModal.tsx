@@ -239,6 +239,25 @@ export function QuickUpdateModal({
                     </div>
                   </div>
                 </div>
+                <div
+                  className="p-2 rounded-2 border d-flex flex-wrap align-items-center justify-content-between gap-2"
+                  style={{ borderColor: 'var(--hairline)', backgroundColor: 'var(--surface-sunken)' }}
+                >
+                  <div className="small text-body-secondary">
+                    <strong className="text-body">Optional — Faster Market &amp; Gold Updates:</strong>{' '}
+                    Run the official <strong>Albion Data Client</strong> while playing to upload fresh
+                    hourly Gold &amp; Market prices to AODP.
+                  </div>
+                  <a
+                    href="https://www.albion-online-data.com/client"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="btn btn-sm btn-outline-warning text-nowrap"
+                  >
+                    <i className="bi bi-box-arrow-up-right me-1" />
+                    Albion Data Client
+                  </a>
+                </div>
               </div>
             ) : (
               <form onSubmit={(e) => void handleManualSubmit(e)} className="d-flex flex-column gap-3">
