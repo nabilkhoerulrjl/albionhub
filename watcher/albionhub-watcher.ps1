@@ -136,13 +136,15 @@ public static class Win32Window {
                         int gVal = buf[i + 1];
                         int r = buf[i + 2];
                         int lum = (r * 30 + gVal * 59 + b * 11) / 100;
-                        int inv = 255 - lum;
-                        if (inv > 195) inv = 255;
-                        else if (inv < 70) inv = 0;
-                        else inv = (inv - 70) * 255 / 125;
-                        buf[i] = (byte)inv;
-                        buf[i + 1] = (byte)inv;
-                        buf[i + 2] = (byte)inv;
+                        // Albion wallet digits are muted beige/grey (lum ~95-145) on dark bg (lum ~32).
+                        // Stretch lum 48..115 directly to pure white (255) .. pure black (0) for crisp OCR.
+                        int v;
+                        if (lum <= 48) v = 255;
+                        else if (lum >= 115) v = 0;
+                        else v = (115 - lum) * 255 / 67;
+                        buf[i] = (byte)v;
+                        buf[i + 1] = (byte)v;
+                        buf[i + 2] = (byte)v;
                         buf[i + 3] = 255;
                     }
                 }
@@ -362,10 +364,10 @@ function Enhance-WalletWithCrop($Bitmap, $Parsed) {
     $bestSilver = $Parsed.SilverBalance
 
     $attempts = @(
+        @{ WFactor = 1.04; Scale = 3; Invert = $true },
         @{ WFactor = 0.96; Scale = 3; Invert = $true },
-        @{ WFactor = 1.25; Scale = 3; Invert = $true },
-        @{ WFactor = 1.25; Scale = 4; Invert = $false },
-        @{ WFactor = 0.96; Scale = 2; Invert = $true }
+        @{ WFactor = 1.04; Scale = 2; Invert = $true },
+        @{ WFactor = 1.04; Scale = 4; Invert = $true }
     )
 
     foreach ($att in $attempts) {
@@ -466,7 +468,7 @@ if ($TestImage) {
 }
 
 # --- Live Background Watcher Mode ---
-Write-Host "[AlbionHub Watcher v1.6] Running (Windows Built-in OCR, passive, ToS-safe)"
+Write-Host "[AlbionHub Watcher v1.7] Running (Windows Built-in OCR, passive, ToS-safe)"
 Write-Host "[AlbionHub Watcher] Target: $Url | Server: $Server | Interval: ${IntervalSeconds}s"
 Write-Host "[AlbionHub Watcher] Open 'Get Gold!' in Albion Online to auto-sync your Wallet & Spread..."
 
