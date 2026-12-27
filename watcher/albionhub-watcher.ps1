@@ -353,7 +353,7 @@ function Enhance-WalletWithCrop($Bitmap, $Parsed) {
     # Shift X right past the Gold/Silver coin icons (~19% of span) and keep width tight before the chart (~95% of span)
     $cropX = $origX + [int]($span * 0.19)
     $cropY = $origY + [int]($span * 0.18)
-    $cropW = [int]($span * 1.15)
+    $cropW = [int]($span * 0.96)
     $cropH = [int]($span * 0.62)
     $pad = 32
 
