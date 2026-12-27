@@ -16,6 +16,7 @@ import {
   rearmPriceAlert,
   subscribeGoldStream,
   triggerManualGoldSync,
+  updateGoldTrade,
   updatePriceAlert,
 } from '../services/goldApi';
 import {
@@ -243,6 +244,19 @@ export function GoldMarketPage({
     await loadTrades();
   };
 
+  const handleUpdateTrade = async (
+    id: string,
+    input: {
+      side: TradeSide;
+      goldAmount: number;
+      pricePerGold: number;
+      note?: string;
+    }
+  ) => {
+    await updateGoldTrade(id, { server, ...input });
+    await loadTrades();
+  };
+
   const handleDeleteTrade = async (id: string) => {
     await deleteGoldTrade(id);
     await loadTrades();
@@ -376,6 +390,7 @@ export function GoldMarketPage({
               portfolio={portfolio}
               trades={trades}
               onAddTrade={handleAddTrade}
+              onUpdateTrade={handleUpdateTrade}
               onDeleteTrade={handleDeleteTrade}
             />
           ) : (

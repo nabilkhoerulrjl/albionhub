@@ -202,14 +202,20 @@ class SyncScheduler {
         alert: updated,
       });
 
-      if (updated.webhookUrl) {
-        await this.sendDiscordWebhook(updated, latestPrice);
+      const webhookUrl =
+        updated.webhookUrl ?? db.getResolvedWebhookUrl(updated.userId, updated.direction);
+      if (webhookUrl) {
+        await this.sendDiscordWebhook(updated, latestPrice, webhookUrl);
       }
     }
   }
 
-  private async sendDiscordWebhook(alert: PriceAlertRecord, currentPrice: number): Promise<void> {
-    const url = alert.webhookUrl;
+  private async sendDiscordWebhook(
+    alert: PriceAlertRecord,
+    currentPrice: number,
+    resolvedUrl: string
+  ): Promise<void> {
+    const url = resolvedUrl;
     if (
       !url ||
       (!url.startsWith('https://discord.com/api/webhooks/') &&

@@ -72,6 +72,13 @@ export interface ServerCalibrationRecord {
   calibratedAt: number | null;
 }
 
+export interface NotificationSettingsPublic {
+  hasBuyWebhook: boolean;
+  sellSameAsBuy: boolean;
+  hasSellWebhook: boolean;
+  updatedAt: number | null;
+}
+
 export interface GoldLiveQuoteRecord {
   id: number;
   server: AlbionServerId;
@@ -228,6 +235,14 @@ export class AlbionDatabase {
         user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
         token TEXT NOT NULL UNIQUE,
         created_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS user_notification_settings (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        buy_webhook_url TEXT,
+        sell_same_as_buy INTEGER NOT NULL DEFAULT 1,
+        sell_webhook_url TEXT,
+        updated_at INTEGER NOT NULL
       );
     `);
 
@@ -783,6 +798,134 @@ export class AlbionDatabase {
       .prepare('DELETE FROM gold_trades WHERE id = ? AND user_id = ?')
       .run(id, userId);
     return Number(res.changes) > 0;
+  }
+
+  updateTrade(
+    userId: string,
+    id: string,
+    input: {
+      side: TradeSide;
+      goldAmount: number;
+      pricePerGold: number;
+      note?: string | null;
+    }
+  ): GoldTradeRecord | null {
+    const res = this.db
+      .prepare(
+        `
+        UPDATE gold_trades
+        SET side = ?, gold_amount = ?, price_per_gold = ?, note = ?
+        WHERE id = ? AND user_id = ?
+      `
+      )
+      .run(
+        input.side,
+        Math.round(input.goldAmount),
+        Math.round(input.pricePerGold),
+        input.note?.trim() || null,
+        id,
+        userId
+      );
+
+    if (Number(res.changes) === 0) return null;
+    const row = this.db
+      .prepare('SELECT * FROM gold_trades WHERE id = ? AND user_id = ?')
+      .get(id, userId) as Record<string, unknown> | undefined;
+    return row ? this.mapTradeRow(row) : null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Per-User Discord Notification Settings (encrypted at rest)
+  // ---------------------------------------------------------------------------
+  getNotificationSettings(userId: string): NotificationSettingsPublic {
+    const row = this.db
+      .prepare('SELECT * FROM user_notification_settings WHERE user_id = ?')
+      .get(userId) as Record<string, unknown> | undefined;
+
+    if (!row) {
+      return {
+        hasBuyWebhook: false,
+        sellSameAsBuy: true,
+        hasSellWebhook: false,
+        updatedAt: null,
+      };
+    }
+
+    const hasBuy = Boolean(row.buy_webhook_url && String(row.buy_webhook_url).length > 0);
+    const sellSame = Number(row.sell_same_as_buy) === 1;
+    const hasSell = sellSame
+      ? hasBuy
+      : Boolean(row.sell_webhook_url && String(row.sell_webhook_url).length > 0);
+
+    return {
+      hasBuyWebhook: hasBuy,
+      sellSameAsBuy: sellSame,
+      hasSellWebhook: hasSell,
+      updatedAt: Number(row.updated_at),
+    };
+  }
+
+  saveNotificationSettings(
+    userId: string,
+    input: {
+      buyWebhookUrl?: string | null;
+      sellSameAsBuy: boolean;
+      sellWebhookUrl?: string | null;
+    }
+  ): NotificationSettingsPublic {
+    const existing = this.db
+      .prepare('SELECT * FROM user_notification_settings WHERE user_id = ?')
+      .get(userId) as Record<string, unknown> | undefined;
+
+    const nextBuy =
+      input.buyWebhookUrl === undefined
+        ? ((existing?.buy_webhook_url as string | null) ?? null)
+        : input.buyWebhookUrl && input.buyWebhookUrl.trim().length > 0
+          ? encryptSecret(input.buyWebhookUrl.trim())
+          : null;
+
+    const nextSell = input.sellSameAsBuy
+      ? null
+      : input.sellWebhookUrl === undefined
+        ? ((existing?.sell_webhook_url as string | null) ?? null)
+        : input.sellWebhookUrl && input.sellWebhookUrl.trim().length > 0
+          ? encryptSecret(input.sellWebhookUrl.trim())
+          : null;
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    this.db
+      .prepare(
+        `
+        INSERT INTO user_notification_settings (user_id, buy_webhook_url, sell_same_as_buy, sell_webhook_url, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET
+          buy_webhook_url = excluded.buy_webhook_url,
+          sell_same_as_buy = excluded.sell_same_as_buy,
+          sell_webhook_url = excluded.sell_webhook_url,
+          updated_at = excluded.updated_at
+      `
+      )
+      .run(userId, nextBuy, input.sellSameAsBuy ? 1 : 0, nextSell, nowSec);
+
+    return this.getNotificationSettings(userId);
+  }
+
+  getResolvedWebhookUrl(userId: string, direction: AlertDirection): string | null {
+    const row = this.db
+      .prepare('SELECT * FROM user_notification_settings WHERE user_id = ?')
+      .get(userId) as Record<string, unknown> | undefined;
+    if (!row) return null;
+
+    const sellSame = Number(row.sell_same_as_buy) === 1;
+    const rawEncrypted =
+      direction === 'below'
+        ? (row.buy_webhook_url as string | null)
+        : sellSame
+          ? (row.buy_webhook_url as string | null)
+          : (row.sell_webhook_url as string | null);
+
+    if (!rawEncrypted) return null;
+    return decryptSecret(rawEncrypted);
   }
 
   // ---------------------------------------------------------------------------

@@ -12,6 +12,15 @@ interface TradeJournalCardProps {
     pricePerGold: number;
     note?: string;
   }) => Promise<void>;
+  onUpdateTrade: (
+    id: string,
+    input: {
+      side: TradeSide;
+      goldAmount: number;
+      pricePerGold: number;
+      note?: string;
+    }
+  ) => Promise<void>;
   onDeleteTrade: (id: string) => Promise<void>;
 }
 
@@ -35,6 +44,7 @@ export function TradeJournalCard({
   portfolio,
   trades,
   onAddTrade,
+  onUpdateTrade,
   onDeleteTrade,
 }: TradeJournalCardProps) {
   const [side, setSide] = useState<TradeSide>('buy');
@@ -43,6 +53,19 @@ export function TradeJournalCard({
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Safe View vs Manage (Edit/Delete) mode so trades are never accidentally deleted
+  const [manageMode, setManageMode] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  // Inline Edit Trade state
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editSide, setEditSide] = useState<TradeSide>('buy');
+  const [editGold, setEditGold] = useState('');
+  const [editPrice, setEditPrice] = useState('');
+  const [editNote, setEditNote] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -71,14 +94,60 @@ export function TradeJournalCard({
     }
   };
 
+  const startEdit = (t: GoldTrade) => {
+    setEditingId(t.id);
+    setConfirmDeleteId(null);
+    setEditSide(t.side);
+    setEditGold(String(t.goldAmount));
+    setEditPrice(String(t.pricePerGold));
+    setEditNote(t.note ?? '');
+    setError(null);
+  };
+
+  const handleSaveEdit = async (id: string) => {
+    const qty = Number(editGold);
+    const price = Number(editPrice);
+    if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(price) || price <= 0) {
+      setError('Enter valid Gold amount and Silver price.');
+      return;
+    }
+    setSavingEdit(true);
+    setError(null);
+    try {
+      await onUpdateTrade(id, {
+        side: editSide,
+        goldAmount: Math.round(qty),
+        pricePerGold: Math.round(price),
+        note: editNote.trim() || undefined,
+      });
+      setEditingId(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update trade.');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleConfirmDelete = async (id: string) => {
+    setDeletingId(id);
+    setError(null);
+    try {
+      await onDeleteTrade(id);
+      setConfirmDeleteId(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete trade.');
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   const unrealized = portfolio?.unrealizedPnl ?? 0;
   const realized = portfolio?.realizedPnl ?? 0;
-
   const suggestedPrice = side === 'buy' ? buyAskPrice : sellBidPrice;
 
   return (
     <section className="metis-card p-3 h-100 d-flex flex-column">
-      <div className="d-flex align-items-center justify-content-between mb-3">
+      <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
         <div>
           <h2 className="h6 mb-0 fw-bold d-flex align-items-center gap-2">
             <i className="bi bi-journal-bookmark-fill text-success" />
@@ -88,18 +157,39 @@ export function TradeJournalCard({
             Tracks your Gold holdings, average entry, and live P/L
           </div>
         </div>
-        {suggestedPrice && (
-          <button
-            type="button"
-            className="btn btn-sm btn-outline-secondary py-0 px-2"
-            style={{ fontSize: '0.74rem' }}
-            onClick={() => setPricePerGold(String(suggestedPrice))}
-          >
-            {side === 'buy'
-              ? `Fill Buy Ask (${suggestedPrice.toLocaleString('en-US')})`
-              : `Fill Sell Bid (${suggestedPrice.toLocaleString('en-US')})`}
-          </button>
-        )}
+
+        <div className="d-flex align-items-center gap-2">
+          {suggestedPrice && (
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-secondary py-0 px-2"
+              style={{ fontSize: '0.74rem', height: '26px' }}
+              onClick={() => setPricePerGold(String(suggestedPrice))}
+            >
+              {side === 'buy'
+                ? `Fill Buy Ask (${suggestedPrice.toLocaleString('en-US')})`
+                : `Fill Sell Bid (${suggestedPrice.toLocaleString('en-US')})`}
+            </button>
+          )}
+          {trades.length > 0 && (
+            <button
+              type="button"
+              className={`btn btn-sm py-0 px-2 d-inline-flex align-items-center gap-1 ${
+                manageMode ? 'btn-primary' : 'btn-outline-secondary'
+              }`}
+              style={{ fontSize: '0.74rem', height: '26px' }}
+              onClick={() => {
+                setManageMode((v) => !v);
+                setEditingId(null);
+                setConfirmDeleteId(null);
+              }}
+              title="Toggle Edit / Delete actions on trade history"
+            >
+              <i className={`bi ${manageMode ? 'bi-check2' : 'bi-pencil-square'}`} />
+              <span>{manageMode ? 'Done' : 'Edit'}</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Portfolio Summary Strip */}
@@ -237,48 +327,157 @@ export function TradeJournalCard({
                 <th className="text-end">Gold</th>
                 <th className="text-end">Price</th>
                 <th className="text-end">Total Silver</th>
-                <th className="text-end" style={{ width: '36px' }} />
+                {manageMode && <th className="text-end" style={{ width: '110px' }}>Actions</th>}
               </tr>
             </thead>
             <tbody>
-              {trades.map((t) => (
-                <tr key={t.id}>
-                  <td className="text-body-secondary text-nowrap">
-                    <div>{formatDate(t.tradedAt)}</div>
-                    {t.note && (
-                      <div className="text-truncate" style={{ maxWidth: '150px', fontSize: '0.7rem' }}>
-                        {t.note}
-                      </div>
+              {trades.map((t) => {
+                if (manageMode && editingId === t.id) {
+                  return (
+                    <tr key={t.id}>
+                      <td colSpan={6}>
+                        <div className="row g-1 py-1 align-items-center">
+                          <div className="col-6 col-sm-2">
+                            <select
+                              className="form-select form-select-sm"
+                              value={editSide}
+                              onChange={(e) => setEditSide(e.target.value as TradeSide)}
+                            >
+                              <option value="buy">BUY</option>
+                              <option value="sell">SELL</option>
+                            </select>
+                          </div>
+                          <div className="col-6 col-sm-2">
+                            <input
+                              type="number"
+                              className="form-control form-control-sm font-mono"
+                              min={1}
+                              value={editGold}
+                              onChange={(e) => setEditGold(e.target.value)}
+                              placeholder="Gold"
+                            />
+                          </div>
+                          <div className="col-6 col-sm-3">
+                            <input
+                              type="number"
+                              className="form-control form-control-sm font-mono"
+                              min={1}
+                              value={editPrice}
+                              onChange={(e) => setEditPrice(e.target.value)}
+                              placeholder="Price"
+                            />
+                          </div>
+                          <div className="col-6 col-sm-3">
+                            <input
+                              type="text"
+                              className="form-control form-control-sm"
+                              maxLength={140}
+                              value={editNote}
+                              onChange={(e) => setEditNote(e.target.value)}
+                              placeholder="Note"
+                            />
+                          </div>
+                          <div className="col-12 col-sm-2 d-flex justify-content-end gap-1">
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-primary py-0 px-2"
+                              disabled={savingEdit}
+                              onClick={() => void handleSaveEdit(t.id)}
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline-secondary py-0 px-2"
+                              disabled={savingEdit}
+                              onClick={() => setEditingId(null)}
+                            >
+                              ×
+                            </button>
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                }
+
+                return (
+                  <tr key={t.id}>
+                    <td className="text-body-secondary text-nowrap">
+                      <div>{formatDate(t.tradedAt)}</div>
+                      {t.note && (
+                        <div
+                          className="text-truncate"
+                          style={{ maxWidth: '170px', fontSize: '0.7rem' }}
+                        >
+                          {t.note}
+                        </div>
+                      )}
+                    </td>
+                    <td>
+                      <span
+                        className={`badge ${
+                          t.side === 'buy'
+                            ? 'text-bg-success bg-opacity-10 text-success border border-success-subtle'
+                            : 'text-bg-danger bg-opacity-10 text-danger border border-danger-subtle'
+                        }`}
+                      >
+                        {t.side.toUpperCase()}
+                      </span>
+                    </td>
+                    <td className="text-end font-mono">{t.goldAmount.toLocaleString('en-US')}</td>
+                    <td className="text-end font-mono">{t.pricePerGold.toLocaleString('en-US')}</td>
+                    <td className="text-end font-mono">
+                      {(t.goldAmount * t.pricePerGold).toLocaleString('en-US')}
+                    </td>
+                    {manageMode && (
+                      <td className="text-end text-nowrap">
+                        {confirmDeleteId === t.id ? (
+                          <span className="d-inline-flex align-items-center gap-1">
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-danger py-0 px-2"
+                              style={{ fontSize: '0.7rem' }}
+                              disabled={deletingId === t.id}
+                              onClick={() => void handleConfirmDelete(t.id)}
+                            >
+                              {deletingId === t.id ? '...' : 'Confirm'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline-secondary py-0 px-1"
+                              style={{ fontSize: '0.7rem' }}
+                              disabled={deletingId === t.id}
+                              onClick={() => setConfirmDeleteId(null)}
+                            >
+                              No
+                            </button>
+                          </span>
+                        ) : (
+                          <span className="d-inline-flex align-items-center gap-1">
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline-secondary py-0 px-1"
+                              title="Edit trade"
+                              onClick={() => startEdit(t)}
+                            >
+                              <i className="bi bi-pencil" />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline-danger py-0 px-1"
+                              title="Delete trade"
+                              onClick={() => setConfirmDeleteId(t.id)}
+                            >
+                              <i className="bi bi-trash" />
+                            </button>
+                          </span>
+                        )}
+                      </td>
                     )}
-                  </td>
-                  <td>
-                    <span
-                      className={`badge ${
-                        t.side === 'buy'
-                          ? 'text-bg-success bg-opacity-10 text-success border border-success-subtle'
-                          : 'text-bg-danger bg-opacity-10 text-danger border border-danger-subtle'
-                      }`}
-                    >
-                      {t.side.toUpperCase()}
-                    </span>
-                  </td>
-                  <td className="text-end font-mono">{t.goldAmount.toLocaleString('en-US')}</td>
-                  <td className="text-end font-mono">{t.pricePerGold.toLocaleString('en-US')}</td>
-                  <td className="text-end font-mono">
-                    {(t.goldAmount * t.pricePerGold).toLocaleString('en-US')}
-                  </td>
-                  <td className="text-end">
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-link text-danger p-0"
-                      title="Delete trade"
-                      onClick={() => void onDeleteTrade(t.id)}
-                    >
-                      <i className="bi bi-x-lg" />
-                    </button>
-                  </td>
-                </tr>
-              ))}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         )}

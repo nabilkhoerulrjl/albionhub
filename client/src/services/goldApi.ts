@@ -8,6 +8,7 @@ import type {
   GoldChartResponse,
   GoldLiveQuote,
   GoldTrade,
+  NotificationSettings,
   PortfolioSummary,
   PriceAlert,
   ServerCalibration,
@@ -148,6 +149,45 @@ export async function submitQuickInGameUpdate(input: {
 }
 
 // -----------------------------------------------------------------------------
+// Per-User Discord Notification Settings API
+// -----------------------------------------------------------------------------
+export async function fetchNotificationSettings(): Promise<NotificationSettings> {
+  const res = await fetch('/api/gold/notifications/settings');
+  if (!res.ok) throw new Error(`Failed to fetch notification settings (HTTP ${res.status})`);
+  const data = (await res.json()) as { settings: NotificationSettings };
+  return data.settings;
+}
+
+export async function saveNotificationSettings(input: {
+  buyWebhookUrl?: string | null;
+  sellSameAsBuy: boolean;
+  sellWebhookUrl?: string | null;
+}): Promise<NotificationSettings> {
+  const res = await fetch('/api/gold/notifications/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const data = (await res.json()) as { settings?: NotificationSettings; error?: string };
+  if (!res.ok || !data.settings) {
+    throw new Error(data.error ?? `Failed to save Discord settings (HTTP ${res.status})`);
+  }
+  return data.settings;
+}
+
+export async function testDiscordNotification(target: 'buy' | 'sell'): Promise<void> {
+  const res = await fetch('/api/gold/notifications/test', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ target }),
+  });
+  const data = (await res.json()) as { ok?: boolean; error?: string };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error ?? `Discord test failed (HTTP ${res.status})`);
+  }
+}
+
+// -----------------------------------------------------------------------------
 // Price Alerts API
 // -----------------------------------------------------------------------------
 export async function fetchPriceAlerts(
@@ -249,6 +289,32 @@ export async function createGoldTrade(input: {
   };
   if (!res.ok || !data.trade || !data.portfolio) {
     throw new Error(data.error ?? `Failed to log trade (HTTP ${res.status})`);
+  }
+  return { trade: data.trade, portfolio: data.portfolio };
+}
+
+export async function updateGoldTrade(
+  id: string,
+  input: {
+    server: AlbionServerId;
+    side: TradeSide;
+    goldAmount: number;
+    pricePerGold: number;
+    note?: string;
+  }
+): Promise<{ trade: GoldTrade; portfolio: PortfolioSummary }> {
+  const res = await fetch(`/api/gold/trades/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const data = (await res.json()) as {
+    trade?: GoldTrade;
+    portfolio?: PortfolioSummary;
+    error?: string;
+  };
+  if (!res.ok || !data.trade || !data.portfolio) {
+    throw new Error(data.error ?? `Failed to update trade (HTTP ${res.status})`);
   }
   return { trade: data.trade, portfolio: data.portfolio };
 }

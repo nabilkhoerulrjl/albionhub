@@ -128,6 +128,13 @@ export interface GoldChartResponse {
   syncState: SyncState;
 }
 
+export interface NotificationSettings {
+  hasBuyWebhook: boolean;
+  sellSameAsBuy: boolean;
+  hasSellWebhook: boolean;
+  updatedAt: number | null;
+}
+
 export interface PriceAlert {
   id: string;
   userId: string;

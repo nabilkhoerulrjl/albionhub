@@ -207,6 +207,96 @@ goldRouter.post('/sync', async (req, res) => {
 });
 
 // -----------------------------------------------------------------------------
+// Per-User Discord Notification Settings (1x setup, Buy & optional Sell webhook)
+// -----------------------------------------------------------------------------
+goldRouter.get('/notifications/settings', requireAuth, (req, res) => {
+  const settings = db.getNotificationSettings(req.userId!);
+  res.json({ settings });
+});
+
+goldRouter.put('/notifications/settings', requireAuth, (req, res) => {
+  const sellSameAsBuy = req.body?.sellSameAsBuy !== false;
+  const hasBuyField = Object.prototype.hasOwnProperty.call(req.body ?? {}, 'buyWebhookUrl');
+  const hasSellField = Object.prototype.hasOwnProperty.call(req.body ?? {}, 'sellWebhookUrl');
+
+  const buyWebhookUrl = hasBuyField
+    ? typeof req.body?.buyWebhookUrl === 'string' && req.body.buyWebhookUrl.trim().length > 0
+      ? req.body.buyWebhookUrl.trim()
+      : null
+    : undefined;
+
+  const sellWebhookUrl = hasSellField
+    ? typeof req.body?.sellWebhookUrl === 'string' && req.body.sellWebhookUrl.trim().length > 0
+      ? req.body.sellWebhookUrl.trim()
+      : null
+    : undefined;
+
+  if (buyWebhookUrl && !isValidDiscordWebhook(buyWebhookUrl)) {
+    res.status(400).json({
+      error: 'Buy Webhook URL must start with https://discord.com/api/webhooks/',
+    });
+    return;
+  }
+  if (!sellSameAsBuy && sellWebhookUrl && !isValidDiscordWebhook(sellWebhookUrl)) {
+    res.status(400).json({
+      error: 'Sell Webhook URL must start with https://discord.com/api/webhooks/',
+    });
+    return;
+  }
+
+  const settings = db.saveNotificationSettings(req.userId!, {
+    buyWebhookUrl,
+    sellSameAsBuy,
+    sellWebhookUrl,
+  });
+  res.json({ ok: true, settings });
+});
+
+goldRouter.post('/notifications/test', requireAuth, async (req, res) => {
+  const target = req.body?.target === 'sell' ? 'above' : 'below';
+  const url = db.getResolvedWebhookUrl(req.userId!, target);
+  if (!url || !isValidDiscordWebhook(url)) {
+    res.status(400).json({
+      error: `No ${target === 'above' ? 'Sell' : 'Buy'} Discord Webhook saved yet.`,
+    });
+    return;
+  }
+
+  try {
+    const isBuy = target === 'below';
+    const discordRes = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: 'AlbionHub Alerts',
+        embeds: [
+          {
+            title: isBuy
+              ? '🟢 Test Alert — Buy Gold Channel Connected!'
+              : '🔴 Test Alert — Sell Gold Channel Connected!',
+            description:
+              'Your AlbionHub Discord Webhook is working! You will receive 24/7 Gold price alerts here automatically.',
+            color: isBuy ? 0x16a34a : 0xdc2626,
+            timestamp: new Date().toISOString(),
+          },
+        ],
+      }),
+    });
+
+    if (!discordRes.ok) {
+      res.status(502).json({
+        error: `Discord returned HTTP ${discordRes.status}. Check that the webhook still exists.`,
+      });
+      return;
+    }
+
+    res.json({ ok: true });
+  } catch {
+    res.status(502).json({ error: 'Could not reach Discord webhook URL.' });
+  }
+});
+
+// -----------------------------------------------------------------------------
 // Price Alerts (SQLite persisted, strictly scoped by authenticated req.userId)
 // -----------------------------------------------------------------------------
 goldRouter.get('/alerts', requireAuth, (req, res) => {
@@ -362,6 +452,43 @@ goldRouter.post('/trades', requireAuth, (req, res) => {
   const portfolio = computePortfolioSummary(trades, latest?.price ?? null);
 
   res.status(201).json({ trade, portfolio });
+});
+
+goldRouter.patch('/trades/:id', requireAuth, (req, res) => {
+  const server = parseServer(req.body?.server ?? req.query.server);
+  const side = req.body?.side as TradeSide;
+  const goldAmount = Number(req.body?.goldAmount);
+  const pricePerGold = Number(req.body?.pricePerGold);
+  const note = typeof req.body?.note === 'string' ? req.body.note.slice(0, 140) : null;
+
+  if (side !== 'buy' && side !== 'sell') {
+    res.status(400).json({ error: 'Invalid trade side. Use "buy" or "sell".' });
+    return;
+  }
+  if (!Number.isFinite(goldAmount) || goldAmount <= 0) {
+    res.status(400).json({ error: 'Gold amount must be a positive number.' });
+    return;
+  }
+  if (!Number.isFinite(pricePerGold) || pricePerGold <= 0) {
+    res.status(400).json({ error: 'Price per Gold must be a positive number.' });
+    return;
+  }
+
+  const trade = db.updateTrade(req.userId!, String(req.params.id), {
+    side,
+    goldAmount,
+    pricePerGold,
+    note,
+  });
+  if (!trade) {
+    res.status(404).json({ error: 'Trade not found.' });
+    return;
+  }
+
+  const trades = db.listTrades(req.userId!, server);
+  const latest = db.getLatestTick(server);
+  const portfolio = computePortfolioSummary(trades, latest?.price ?? null);
+  res.json({ trade, portfolio });
 });
 
 goldRouter.delete('/trades/:id', requireAuth, (req, res) => {
