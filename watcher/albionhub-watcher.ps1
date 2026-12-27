@@ -303,7 +303,7 @@ function Enhance-WalletWithCrop($Bitmap, $Parsed) {
 
     # Crop right below "You have:" (keep width tight so it never overlaps the chart on the right)
     $cropX = [Math]::Max(0, $origX - [int]($origH * 0.5))
-    $cropY = [Math]::Max(0, $origY + [int]($origH * 0.7))
+    $cropY = [Math]::Max(0, $origY + [int]($origH * 0.8))
     $cropW = [int]($origH * 14)
     $cropH = [int]($origH * 7)
 
