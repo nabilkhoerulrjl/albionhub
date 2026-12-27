@@ -104,6 +104,26 @@ public static class Win32Window {
             }
         }
     }
+    public static byte[] PrepareCropRaw(Bitmap src, int x, int y, int width, int height, int scale) {
+        if (x < 0) x = 0;
+        if (y < 0) y = 0;
+        if (x + width > src.Width) width = src.Width - x;
+        if (y + height > src.Height) height = src.Height - y;
+        if (width <= 10 || height <= 10) return null;
+
+        int w = width * scale;
+        int h = height * scale;
+        using (var dst = new Bitmap(w, h, PixelFormat.Format32bppArgb)) {
+            using (var g = Graphics.FromImage(dst)) {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.DrawImage(src, new Rectangle(0, 0, w, h), new Rectangle(x, y, width, height), GraphicsUnit.Pixel);
+            }
+            using (var ms = new MemoryStream()) {
+                dst.Save(ms, ImageFormat.Png);
+                return ms.ToArray();
+            }
+        }
+    }
 }
 "@
 
@@ -194,7 +214,7 @@ function Parse-GoldPrice([string]$Text) {
 
 function Parse-GetGoldOcr($Lines) {
     $fullText = ($Lines | ForEach-Object { $_.Text }) -join " "
-    $hasGoldMarket = ($fullText -match "Gold Market") -or (($fullText -match "Buy Gold") -and ($fullText -match "Sell Gold"))
+    $hasGoldMarket = ($fullText -match "Gold Market") -or (($fullText -match "Buy Gold") -and ($fullText -match "Sell Gold")) -or (($fullText -match "Average Trade") -and ($fullText -match "You have"))
     if (-not $hasGoldMarket) { return $null }
 
     $goldBalance = $null
@@ -267,7 +287,51 @@ function Parse-GetGoldOcr($Lines) {
         SilverBalance = $silverBalance
         LiveGoldBuy   = $buyGold
         LiveGoldSell  = $sellGold
+        YouHaveRect   = $youHave
     }
+}
+
+function Enhance-WalletWithCrop($Bitmap, $Parsed) {
+    if (-not $Parsed -or -not $Parsed.YouHaveRect) { return $Parsed }
+    if ($null -ne $Parsed.GoldBalance -and $null -ne $Parsed.SilverBalance) { return $Parsed }
+
+    $pass1Scale = if ($Bitmap.Width -le 2000 -and $Bitmap.Height -le 2000) { 2.0 } else { 1.0 }
+    $yh = $Parsed.YouHaveRect
+    $origX = [int]($yh.X / $pass1Scale)
+    $origY = [int]($yh.Y / $pass1Scale)
+    $origH = [Math]::Max(10, [int]($yh.H / $pass1Scale))
+
+    # Crop right below "You have:" (shifted slightly right to skip coin icons as well as full box)
+    $cropX = [Math]::Max(0, $origX - [int]($origH * 0.5))
+    $cropY = [Math]::Max(0, $origY + [int]($origH * 0.8))
+    $cropW = [int]($origH * 14)
+    $cropH = [int]($origH * 7)
+
+    $rawBytes = [Win32Window]::PrepareCropRaw($Bitmap, $cropX, $cropY, $cropW, $cropH, 4)
+    if (-not $rawBytes) { return $Parsed }
+
+    $cropLines = Invoke-OcrOnPngBytes $rawBytes
+    $nums = @()
+    foreach ($cl in ($cropLines | Sort-Object Y)) {
+        if ($cl.Text -match 'Purchase|Gold Market|You have') { continue }
+        $n = Parse-CleanNumber $cl.Text
+        if ($null -ne $n) {
+            $nums += [PSCustomObject]@{ Value = $n; Y = $cl.Y }
+        }
+    }
+
+    if ($nums.Count -ge 2) {
+        if ($null -eq $Parsed.GoldBalance)   { $Parsed.GoldBalance = $nums[0].Value }
+        if ($null -eq $Parsed.SilverBalance) { $Parsed.SilverBalance = $nums[1].Value }
+    } elseif ($nums.Count -eq 1) {
+        if ($null -ne $Parsed.GoldBalance -and $null -eq $Parsed.SilverBalance -and $nums[0].Value -ne $Parsed.GoldBalance) {
+            $Parsed.SilverBalance = $nums[0].Value
+        } elseif ($null -eq $Parsed.GoldBalance) {
+            $Parsed.GoldBalance = $nums[0].Value
+        }
+    }
+
+    return $Parsed
 }
 
 function Send-AlbionHubSync($Parsed) {
@@ -303,7 +367,6 @@ if ($TestImage) {
     if (-not (Test-Path $TestImage)) { throw "TestImage not found: $TestImage" }
     $bmp = New-Object System.Drawing.Bitmap((Resolve-Path $TestImage).Path)
     $bytes = [Win32Window]::PrepareForOcr($bmp)
-    $bmp.Dispose()
 
     $lines = Invoke-OcrOnPngBytes $bytes
     if ($DebugOcr) {
@@ -313,6 +376,10 @@ if ($TestImage) {
         }
     }
     $parsed = Parse-GetGoldOcr $lines
+    if ($parsed) {
+        $parsed = Enhance-WalletWithCrop $bmp $parsed
+    }
+    $bmp.Dispose()
     if (-not $parsed) {
         Write-Host "OCR did not detect 'Get Gold!' window."
         exit 1
@@ -347,10 +414,13 @@ while ($true) {
                         $gfx.Dispose()
 
                         $bytes = [Win32Window]::PrepareForOcr($bmp)
-                        $bmp.Dispose()
 
                         $lines = Invoke-OcrOnPngBytes $bytes
                         $parsed = Parse-GetGoldOcr $lines
+                        if ($parsed) {
+                            $parsed = Enhance-WalletWithCrop $bmp $parsed
+                        }
+                        $bmp.Dispose()
                         if ($parsed) {
                             $sig = "$($parsed.GoldBalance)|$($parsed.SilverBalance)|$($parsed.LiveGoldBuy)|$($parsed.LiveGoldSell)"
                             if ($sig -ne $lastSignature) {
