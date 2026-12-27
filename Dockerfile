@@ -15,7 +15,7 @@ FROM node:24-alpine AS server-builder
 WORKDIR /app/server
 
 COPY server/package.json server/package-lock.json ./
-RUN npm ci
+RUN npm ci --ignore-scripts
 
 COPY server/tsconfig.json ./
 COPY server/src ./src
@@ -31,7 +31,7 @@ ENV DB_PATH=/app/data/albionhub.db
 ENV STATIC_DIR=/app/public
 
 COPY server/package.json server/package-lock.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+RUN npm ci --ignore-scripts --omit=dev && npm cache clean --force
 
 COPY --from=server-builder /app/server/dist ./dist
 COPY --from=client-builder /app/client/dist ./public
