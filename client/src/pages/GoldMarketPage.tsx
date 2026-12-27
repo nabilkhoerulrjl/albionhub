@@ -307,6 +307,7 @@ export function GoldMarketPage({
         sma30d={data?.sma30d ?? []}
         activeAlerts={alerts}
         basePrice={data?.summary.previousPrice ?? null}
+        spreadPercent={data?.summary.spreadPercent ?? 0.3}
         timeframe={timeframe}
         interval={interval}
         chartMode={chartMode}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ColorType,
   CrosshairMode,
@@ -22,6 +22,8 @@ import {
   type TimeframeId,
 } from '../types/gold';
 
+type ChartPriceView = 'avg' | 'buy' | 'sell';
+
 interface GoldChartProps {
   candles: OhlcCandle[];
   line: LinePoint[];
@@ -31,6 +33,7 @@ interface GoldChartProps {
   sma30d: LinePoint[];
   activeAlerts: PriceAlert[];
   basePrice: number | null;
+  spreadPercent: number;
   timeframe: TimeframeId;
   interval: CandleIntervalId;
   chartMode: ChartMode;
@@ -41,6 +44,20 @@ interface GoldChartProps {
   onChartModeChange: (mode: ChartMode) => void;
 }
 
+function calcBuyFromAvg(avg: number, spreadPct: number): number {
+  return Math.round(avg * (1 + spreadPct / 200));
+}
+
+function calcSellFromAvg(avg: number, spreadPct: number): number {
+  return Math.round(avg * (1 - spreadPct / 200));
+}
+
+function shiftPrice(avg: number, view: ChartPriceView, spreadPct: number): number {
+  if (view === 'buy') return calcBuyFromAvg(avg, spreadPct);
+  if (view === 'sell') return calcSellFromAvg(avg, spreadPct);
+  return avg;
+}
+
 interface HoverOhlc {
   kind: 'ohlc';
   time: number;
@@ -48,12 +65,14 @@ interface HoverOhlc {
   high: number;
   low: number;
   close: number;
+  avgClose: number;
 }
 
 interface HoverPoint {
   kind: 'point';
   time: number;
   value: number;
+  avgValue: number;
 }
 
 type HoverReadout = HoverOhlc | HoverPoint;
@@ -77,6 +96,7 @@ export function GoldChart({
   sma30d,
   activeAlerts,
   basePrice,
+  spreadPercent,
   timeframe,
   interval,
   chartMode,
@@ -97,20 +117,73 @@ export function GoldChart({
   const basePriceLineRef = useRef<IPriceLine | null>(null);
   const alertPriceLinesRef = useRef<Array<{ series: ISeriesApi<'Baseline' | 'Candlestick' | 'Area'>; line: IPriceLine }>>([]);
 
-  const candleLookupRef = useRef<Map<number, OhlcCandle>>(new Map());
-  const rawLookupRef = useRef<Map<number, number>>(new Map());
-  const lineLookupRef = useRef<Map<number, number>>(new Map());
+  const candleLookupRef = useRef<Map<number, OhlcCandle & { avgClose: number }>>(new Map());
+  const rawLookupRef = useRef<Map<number, { value: number; avgValue: number }>>(new Map());
+  const lineLookupRef = useRef<Map<number, { value: number; avgValue: number }>>(new Map());
   const chartModeRef = useRef<ChartMode>(chartMode);
   const latestReadoutRef = useRef<HoverReadout | null>(null);
 
   const [hoverData, setHoverData] = useState<HoverReadout | null>(null);
+  const [priceView, setPriceView] = useState<ChartPriceView>('avg');
   const [showSma7d, setShowSma7d] = useState(false);
   const [showSma14d, setShowSma14d] = useState(false);
   const [showSma30d, setShowSma30d] = useState(false);
 
-  const activeBaselineData = rawLine.length > 0 ? rawLine : line;
+  const rawBaselineSource = rawLine.length > 0 ? rawLine : line;
+
+  const displayBaselineData = useMemo(
+    () =>
+      rawBaselineSource.map((pt) => ({
+        time: pt.time,
+        value: shiftPrice(pt.value, priceView, spreadPercent),
+        avgValue: pt.value,
+      })),
+    [rawBaselineSource, priceView, spreadPercent]
+  );
+
+  const displayLineData = useMemo(
+    () =>
+      line.map((pt) => ({
+        time: pt.time,
+        value: shiftPrice(pt.value, priceView, spreadPercent),
+        avgValue: pt.value,
+      })),
+    [line, priceView, spreadPercent]
+  );
+
+  const displayCandles = useMemo(
+    () =>
+      candles.map((c) => ({
+        time: c.time,
+        open: shiftPrice(c.open, priceView, spreadPercent),
+        high: shiftPrice(c.high, priceView, spreadPercent),
+        low: shiftPrice(c.low, priceView, spreadPercent),
+        close: shiftPrice(c.close, priceView, spreadPercent),
+        samples: c.samples,
+        avgClose: c.close,
+      })),
+    [candles, priceView, spreadPercent]
+  );
+
+  const displaySma7d = useMemo(
+    () => sma7d.map((pt) => ({ time: pt.time, value: shiftPrice(pt.value, priceView, spreadPercent) })),
+    [sma7d, priceView, spreadPercent]
+  );
+  const displaySma14d = useMemo(
+    () => sma14d.map((pt) => ({ time: pt.time, value: shiftPrice(pt.value, priceView, spreadPercent) })),
+    [sma14d, priceView, spreadPercent]
+  );
+  const displaySma30d = useMemo(
+    () => sma30d.map((pt) => ({ time: pt.time, value: shiftPrice(pt.value, priceView, spreadPercent) })),
+    [sma30d, priceView, spreadPercent]
+  );
+
   const effectiveBasePrice =
-    basePrice ?? (activeBaselineData.length > 0 ? activeBaselineData[0].value : 0);
+    basePrice !== null
+      ? shiftPrice(basePrice, priceView, spreadPercent)
+      : displayBaselineData.length > 0
+        ? displayBaselineData[0].value
+        : 0;
 
   useEffect(() => {
     chartModeRef.current = chartMode;
@@ -118,21 +191,21 @@ export function GoldChart({
 
   // Build lookup maps & default readout
   useEffect(() => {
-    const cMap = new Map<number, OhlcCandle>();
-    for (const c of candles) cMap.set(c.time, c);
+    const cMap = new Map<number, OhlcCandle & { avgClose: number }>();
+    for (const c of displayCandles) cMap.set(c.time, c);
     candleLookupRef.current = cMap;
 
-    const rMap = new Map<number, number>();
-    for (const pt of activeBaselineData) rMap.set(pt.time, pt.value);
+    const rMap = new Map<number, { value: number; avgValue: number }>();
+    for (const pt of displayBaselineData) rMap.set(pt.time, { value: pt.value, avgValue: pt.avgValue });
     rawLookupRef.current = rMap;
 
-    const lMap = new Map<number, number>();
-    for (const pt of line) lMap.set(pt.time, pt.value);
+    const lMap = new Map<number, { value: number; avgValue: number }>();
+    for (const pt of displayLineData) lMap.set(pt.time, { value: pt.value, avgValue: pt.avgValue });
     lineLookupRef.current = lMap;
 
     let nextLatest: HoverReadout | null = null;
-    if (chartMode === 'candlestick' && candles.length > 0) {
-      const last = candles[candles.length - 1];
+    if (chartMode === 'candlestick' && displayCandles.length > 0) {
+      const last = displayCandles[displayCandles.length - 1];
       nextLatest = {
         kind: 'ohlc',
         time: last.time,
@@ -140,18 +213,19 @@ export function GoldChart({
         high: last.high,
         low: last.low,
         close: last.close,
+        avgClose: last.avgClose,
       };
-    } else if (chartMode === 'baseline' && activeBaselineData.length > 0) {
-      const last = activeBaselineData[activeBaselineData.length - 1];
-      nextLatest = { kind: 'point', time: last.time, value: last.value };
-    } else if (chartMode === 'area' && line.length > 0) {
-      const last = line[line.length - 1];
-      nextLatest = { kind: 'point', time: last.time, value: last.value };
+    } else if (chartMode === 'baseline' && displayBaselineData.length > 0) {
+      const last = displayBaselineData[displayBaselineData.length - 1];
+      nextLatest = { kind: 'point', time: last.time, value: last.value, avgValue: last.avgValue };
+    } else if (chartMode === 'area' && displayLineData.length > 0) {
+      const last = displayLineData[displayLineData.length - 1];
+      nextLatest = { kind: 'point', time: last.time, value: last.value, avgValue: last.avgValue };
     }
 
     latestReadoutRef.current = nextLatest;
     setHoverData(nextLatest);
-  }, [candles, line, activeBaselineData, chartMode]);
+  }, [displayCandles, displayLineData, displayBaselineData, chartMode]);
 
   // Create chart once & handle ResizeObserver
   useEffect(() => {
@@ -280,17 +354,18 @@ export function GoldChart({
             high: found.high,
             low: found.low,
             close: found.close,
+            avgClose: found.avgClose,
           });
         }
       } else if (mode === 'baseline') {
-        const val = rawLookupRef.current.get(ts);
-        if (val !== undefined) {
-          setHoverData({ kind: 'point', time: ts, value: val });
+        const pt = rawLookupRef.current.get(ts);
+        if (pt !== undefined) {
+          setHoverData({ kind: 'point', time: ts, value: pt.value, avgValue: pt.avgValue });
         }
       } else {
-        const val = lineLookupRef.current.get(ts);
-        if (val !== undefined) {
-          setHoverData({ kind: 'point', time: ts, value: val });
+        const pt = lineLookupRef.current.get(ts);
+        if (pt !== undefined) {
+          setHoverData({ kind: 'point', time: ts, value: pt.value, avgValue: pt.avgValue });
         }
       }
     });
@@ -406,11 +481,11 @@ export function GoldChart({
     }
 
     baselineSeries.setData(
-      activeBaselineData.map((pt) => ({ time: pt.time as UTCTimestamp, value: pt.value }))
+      displayBaselineData.map((pt) => ({ time: pt.time as UTCTimestamp, value: pt.value }))
     );
 
     candleSeries.setData(
-      candles.map((c) => ({
+      displayCandles.map((c) => ({
         time: c.time as UTCTimestamp,
         open: c.open,
         high: c.high,
@@ -419,15 +494,15 @@ export function GoldChart({
       }))
     );
 
-    areaSeries.setData(line.map((pt) => ({ time: pt.time as UTCTimestamp, value: pt.value })));
-    sma7dSeries.setData(sma7d.map((pt) => ({ time: pt.time as UTCTimestamp, value: pt.value })));
-    sma14dSeries.setData(sma14d.map((pt) => ({ time: pt.time as UTCTimestamp, value: pt.value })));
-    sma30dSeries.setData(sma30d.map((pt) => ({ time: pt.time as UTCTimestamp, value: pt.value })));
+    areaSeries.setData(displayLineData.map((pt) => ({ time: pt.time as UTCTimestamp, value: pt.value })));
+    sma7dSeries.setData(displaySma7d.map((pt) => ({ time: pt.time as UTCTimestamp, value: pt.value })));
+    sma14dSeries.setData(displaySma14d.map((pt) => ({ time: pt.time as UTCTimestamp, value: pt.value })));
+    sma30dSeries.setData(displaySma30d.map((pt) => ({ time: pt.time as UTCTimestamp, value: pt.value })));
 
-    if (candles.length > 0 || activeBaselineData.length > 0) {
+    if (displayCandles.length > 0 || displayBaselineData.length > 0) {
       chart.timeScale().fitContent();
     }
-  }, [candles, line, activeBaselineData, sma7d, sma14d, sma30d, effectiveBasePrice, theme]);
+  }, [displayCandles, displayLineData, displayBaselineData, displaySma7d, displaySma14d, displaySma30d, effectiveBasePrice, theme]);
 
   // Draw active Price Alert horizontal target lines directly on the active main series
   useEffect(() => {
@@ -464,7 +539,7 @@ export function GoldChart({
     }
   }, [activeAlerts, chartMode]);
 
-  const hasData = candles.length > 0 || activeBaselineData.length > 0;
+  const hasData = displayCandles.length > 0 || displayBaselineData.length > 0;
 
   return (
     <section className="metis-card overflow-hidden">
@@ -558,6 +633,27 @@ export function GoldChart({
             </span>
           )}
 
+          {/* Price View Switcher (Option B: Avg | Buy Ask | Sell Bid) */}
+          <div className="pill-group" role="group" aria-label="Chart price view">
+            {(
+              [
+                { id: 'avg', label: 'Avg', title: 'Plot AODP Average Trade Price' },
+                { id: 'buy', label: 'Buy', title: 'Plot Estimated Buy Gold (Ask) curve' },
+                { id: 'sell', label: 'Sell', title: 'Plot Estimated Sell Gold (Bid) curve' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className={`pill-btn ${priceView === opt.id ? 'active' : ''}`}
+                onClick={() => setPriceView(opt.id)}
+                title={opt.title}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
           <div className="pill-group ms-1" role="group" aria-label="Chart style">
             <button
               type="button"
@@ -641,6 +737,13 @@ export function GoldChart({
                 {hoverData.close.toLocaleString('en-US')}
               </strong>
             </span>
+            <span className="text-body-secondary">|</span>
+            <span style={{ color: 'var(--bullish)' }}>
+              Buy ~{calcBuyFromAvg(hoverData.avgClose, spreadPercent).toLocaleString('en-US')}
+            </span>
+            <span style={{ color: 'var(--bearish)' }}>
+              Sell ~{calcSellFromAvg(hoverData.avgClose, spreadPercent).toLocaleString('en-US')}
+            </span>
           </div>
         )}
 
@@ -648,7 +751,7 @@ export function GoldChart({
           <div className="ohlc-legend font-mono">
             <span className="text-body-secondary">{formatCrosshairTime(hoverData.time)}</span>
             <span>
-              1 Gold ={' '}
+              {priceView === 'buy' ? 'Est. Buy' : priceView === 'sell' ? 'Est. Sell' : 'Avg'}{' '}
               <strong
                 style={{
                   color:
@@ -659,7 +762,7 @@ export function GoldChart({
                       : 'var(--ink-primary)',
                 }}
               >
-                {hoverData.value.toLocaleString('en-US')} Silver
+                {hoverData.value.toLocaleString('en-US')}
               </strong>
             </span>
             {effectiveBasePrice > 0 && (
@@ -676,6 +779,13 @@ export function GoldChart({
                 %)
               </span>
             )}
+            <span className="text-body-secondary">|</span>
+            <span style={{ color: 'var(--bullish)' }}>
+              Buy ~{calcBuyFromAvg(hoverData.avgValue, spreadPercent).toLocaleString('en-US')}
+            </span>
+            <span style={{ color: 'var(--bearish)' }}>
+              Sell ~{calcSellFromAvg(hoverData.avgValue, spreadPercent).toLocaleString('en-US')}
+            </span>
           </div>
         )}
 
