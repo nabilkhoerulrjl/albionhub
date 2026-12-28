@@ -202,10 +202,10 @@ class SyncScheduler {
         alert: updated,
       });
 
-      const webhookUrl =
-        updated.webhookUrl ?? db.getResolvedWebhookUrl(updated.userId, updated.direction);
+      const resolved = db.getResolvedDiscordTarget(updated.userId, updated.direction);
+      const webhookUrl = updated.webhookUrl ?? resolved.webhookUrl;
       if (webhookUrl) {
-        await this.sendDiscordWebhook(updated, latestPrice, webhookUrl);
+        await this.sendDiscordWebhook(updated, latestPrice, webhookUrl, resolved.mention);
       }
     }
   }
@@ -213,7 +213,8 @@ class SyncScheduler {
   private async sendDiscordWebhook(
     alert: PriceAlertRecord,
     currentPrice: number,
-    resolvedUrl: string
+    resolvedUrl: string,
+    mention: string | null
   ): Promise<void> {
     const url = resolvedUrl;
     if (
@@ -238,21 +239,28 @@ class SyncScheduler {
       .filter(Boolean)
       .join('\n');
 
+    const payload: Record<string, unknown> = {
+      username: 'AlbionHub Alerts',
+      embeds: [
+        {
+          title,
+          description,
+          color: isBuy ? 0x16a34a : 0xdc2626,
+          timestamp: new Date().toISOString(),
+        },
+      ],
+    };
+
+    if (mention) {
+      payload.content = mention;
+      payload.allowed_mentions = { parse: ['users', 'roles', 'everyone'] };
+    }
+
     try {
       await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username: 'AlbionHub Alerts',
-          embeds: [
-            {
-              title,
-              description,
-              color: isBuy ? 0x16a34a : 0xdc2626,
-              timestamp: new Date().toISOString(),
-            },
-          ],
-        }),
+        body: JSON.stringify(payload),
       });
     } catch (err) {
       console.warn('[SyncScheduler] Failed to send Discord webhook:', err);

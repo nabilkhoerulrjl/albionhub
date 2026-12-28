@@ -132,6 +132,7 @@ export interface NotificationSettings {
   hasBuyWebhook: boolean;
   sellSameAsBuy: boolean;
   hasSellWebhook: boolean;
+  discordMention: string | null;
   updatedAt: number | null;
 }
 

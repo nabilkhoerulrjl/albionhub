@@ -162,6 +162,7 @@ export async function saveNotificationSettings(input: {
   buyWebhookUrl?: string | null;
   sellSameAsBuy: boolean;
   sellWebhookUrl?: string | null;
+  discordMention?: string | null;
 }): Promise<NotificationSettings> {
   const res = await fetch('/api/gold/notifications/settings', {
     method: 'PUT',

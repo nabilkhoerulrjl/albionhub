@@ -214,10 +214,27 @@ goldRouter.get('/notifications/settings', requireAuth, (req, res) => {
   res.json({ settings });
 });
 
+function normalizeDiscordMention(raw: unknown): { ok: boolean; value: string | null; error?: string } {
+  if (typeof raw !== 'string') return { ok: true, value: null };
+  const t = raw.trim();
+  if (!t) return { ok: true, value: null };
+  if (t === '@everyone' || t === '@here') return { ok: true, value: t };
+  // Raw 17-20 digit Discord User ID -> <@ID>
+  if (/^\d{17,20}$/.test(t)) return { ok: true, value: `<@${t}>` };
+  // Already formatted <@ID>, <@!ID>, or role <@&ID>
+  if (/^<@[!&]?\d{17,20}>$/.test(t)) return { ok: true, value: t };
+  return {
+    ok: false,
+    value: null,
+    error: 'Use a Discord User ID (17–20 digits), <@UserID>, <@&RoleID>, @everyone, or @here.',
+  };
+}
+
 goldRouter.put('/notifications/settings', requireAuth, (req, res) => {
   const sellSameAsBuy = req.body?.sellSameAsBuy !== false;
   const hasBuyField = Object.prototype.hasOwnProperty.call(req.body ?? {}, 'buyWebhookUrl');
   const hasSellField = Object.prototype.hasOwnProperty.call(req.body ?? {}, 'sellWebhookUrl');
+  const hasMentionField = Object.prototype.hasOwnProperty.call(req.body ?? {}, 'discordMention');
 
   const buyWebhookUrl = hasBuyField
     ? typeof req.body?.buyWebhookUrl === 'string' && req.body.buyWebhookUrl.trim().length > 0
@@ -230,6 +247,16 @@ goldRouter.put('/notifications/settings', requireAuth, (req, res) => {
       ? req.body.sellWebhookUrl.trim()
       : null
     : undefined;
+
+  let discordMention: string | null | undefined = undefined;
+  if (hasMentionField) {
+    const parsed = normalizeDiscordMention(req.body?.discordMention);
+    if (!parsed.ok) {
+      res.status(400).json({ error: parsed.error });
+      return;
+    }
+    discordMention = parsed.value;
+  }
 
   if (buyWebhookUrl && !isValidDiscordWebhook(buyWebhookUrl)) {
     res.status(400).json({
@@ -248,13 +275,15 @@ goldRouter.put('/notifications/settings', requireAuth, (req, res) => {
     buyWebhookUrl,
     sellSameAsBuy,
     sellWebhookUrl,
+    discordMention,
   });
   res.json({ ok: true, settings });
 });
 
 goldRouter.post('/notifications/test', requireAuth, async (req, res) => {
   const target = req.body?.target === 'sell' ? 'above' : 'below';
-  const url = db.getResolvedWebhookUrl(req.userId!, target);
+  const resolved = db.getResolvedDiscordTarget(req.userId!, target);
+  const url = resolved.webhookUrl;
   if (!url || !isValidDiscordWebhook(url)) {
     res.status(400).json({
       error: `No ${target === 'above' ? 'Sell' : 'Buy'} Discord Webhook saved yet.`,
@@ -264,23 +293,29 @@ goldRouter.post('/notifications/test', requireAuth, async (req, res) => {
 
   try {
     const isBuy = target === 'below';
+    const payload: Record<string, unknown> = {
+      username: 'AlbionHub Alerts',
+      embeds: [
+        {
+          title: isBuy
+            ? '🟢 Test Alert — Buy Gold Channel Connected!'
+            : '🔴 Test Alert — Sell Gold Channel Connected!',
+          description:
+            'Your AlbionHub Discord Webhook is working! You will receive 24/7 Gold price alerts here automatically.',
+          color: isBuy ? 0x16a34a : 0xdc2626,
+          timestamp: new Date().toISOString(),
+        },
+      ],
+    };
+    if (resolved.mention) {
+      payload.content = resolved.mention;
+      payload.allowed_mentions = { parse: ['users', 'roles', 'everyone'] };
+    }
+
     const discordRes = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        username: 'AlbionHub Alerts',
-        embeds: [
-          {
-            title: isBuy
-              ? '🟢 Test Alert — Buy Gold Channel Connected!'
-              : '🔴 Test Alert — Sell Gold Channel Connected!',
-            description:
-              'Your AlbionHub Discord Webhook is working! You will receive 24/7 Gold price alerts here automatically.',
-            color: isBuy ? 0x16a34a : 0xdc2626,
-            timestamp: new Date().toISOString(),
-          },
-        ],
-      }),
+      body: JSON.stringify(payload),
     });
 
     if (!discordRes.ok) {

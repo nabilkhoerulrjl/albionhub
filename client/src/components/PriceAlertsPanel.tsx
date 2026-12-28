@@ -52,6 +52,7 @@ export function PriceAlertsPanel({
   const [buyWebhookInput, setBuyWebhookInput] = useState('');
   const [sellSameAsBuy, setSellSameAsBuy] = useState(true);
   const [sellWebhookInput, setSellWebhookInput] = useState('');
+  const [mentionInput, setMentionInput] = useState('');
   const [savingDiscord, setSavingDiscord] = useState(false);
   const [testingTarget, setTestingTarget] = useState<'buy' | 'sell' | null>(null);
   const [discordNotice, setDiscordNotice] = useState<string | null>(null);
@@ -74,6 +75,7 @@ export function PriceAlertsPanel({
       .then((s) => {
         setNotifSettings(s);
         setSellSameAsBuy(s.sellSameAsBuy);
+        setMentionInput(s.discordMention ?? '');
       })
       .catch(() => {
         // ignore
@@ -96,7 +98,11 @@ export function PriceAlertsPanel({
         buyWebhookUrl?: string | null;
         sellSameAsBuy: boolean;
         sellWebhookUrl?: string | null;
-      } = { sellSameAsBuy };
+        discordMention?: string | null;
+      } = {
+        sellSameAsBuy,
+        discordMention: mentionInput.trim() || null,
+      };
 
       if (buyWebhookInput.trim()) {
         payload.buyWebhookUrl = buyWebhookInput.trim();
@@ -107,6 +113,7 @@ export function PriceAlertsPanel({
 
       const saved = await saveNotificationSettings(payload);
       setNotifSettings(saved);
+      setMentionInput(saved.discordMention ?? '');
       setBuyWebhookInput('');
       setSellWebhookInput('');
       setDiscordNotice('Discord settings saved! All your alerts will use this automatically.');
@@ -397,6 +404,24 @@ export function PriceAlertsPanel({
               />
             </div>
           )}
+
+          {/* Discord Ping / Mention (User ID or @everyone) */}
+          <div className="mb-2">
+            <label className="form-label mb-1 small text-body-secondary">
+              Ping / Mention User (Optional)
+            </label>
+            <input
+              type="text"
+              className="form-control form-control-sm font-mono"
+              placeholder="Discord User ID (e.g. 382910472819203841) or @everyone"
+              value={mentionInput}
+              onChange={(e) => setMentionInput(e.target.value)}
+            />
+            <div className="text-body-secondary mt-1" style={{ fontSize: '0.69rem' }}>
+              Paste your Discord User ID (Developer Mode → Right-click profile → Copy User ID) or{' '}
+              <code>@everyone</code> so Discord pings your phone.
+            </div>
+          </div>
 
           {discordNotice && (
             <div className="text-success small mb-2">

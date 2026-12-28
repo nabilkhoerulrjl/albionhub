@@ -76,6 +76,7 @@ export interface NotificationSettingsPublic {
   hasBuyWebhook: boolean;
   sellSameAsBuy: boolean;
   hasSellWebhook: boolean;
+  discordMention: string | null;
   updatedAt: number | null;
 }
 
@@ -242,6 +243,7 @@ export class AlbionDatabase {
         buy_webhook_url TEXT,
         sell_same_as_buy INTEGER NOT NULL DEFAULT 1,
         sell_webhook_url TEXT,
+        discord_mention TEXT,
         updated_at INTEGER NOT NULL
       );
     `);
@@ -250,6 +252,14 @@ export class AlbionDatabase {
     const userCols = this.db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
     if (!userCols.some((c) => c.name === 'password_hash')) {
       this.db.exec('ALTER TABLE users ADD COLUMN password_hash TEXT;');
+    }
+
+    // Safe migration for discord_mention column on user_notification_settings
+    const notifCols = this.db
+      .prepare('PRAGMA table_info(user_notification_settings)')
+      .all() as Array<{ name: string }>;
+    if (!notifCols.some((c) => c.name === 'discord_mention')) {
+      this.db.exec('ALTER TABLE user_notification_settings ADD COLUMN discord_mention TEXT;');
     }
 
     // Ensure gold_prices remains 100% pure AODP hourly snapshots (remove any non-hourly manual ticks)
@@ -847,6 +857,7 @@ export class AlbionDatabase {
         hasBuyWebhook: false,
         sellSameAsBuy: true,
         hasSellWebhook: false,
+        discordMention: null,
         updatedAt: null,
       };
     }
@@ -861,6 +872,7 @@ export class AlbionDatabase {
       hasBuyWebhook: hasBuy,
       sellSameAsBuy: sellSame,
       hasSellWebhook: hasSell,
+      discordMention: row.discord_mention ? String(row.discord_mention) : null,
       updatedAt: Number(row.updated_at),
     };
   }
@@ -871,6 +883,7 @@ export class AlbionDatabase {
       buyWebhookUrl?: string | null;
       sellSameAsBuy: boolean;
       sellWebhookUrl?: string | null;
+      discordMention?: string | null;
     }
   ): NotificationSettingsPublic {
     const existing = this.db
@@ -892,29 +905,40 @@ export class AlbionDatabase {
           ? encryptSecret(input.sellWebhookUrl.trim())
           : null;
 
+    const nextMention =
+      input.discordMention === undefined
+        ? ((existing?.discord_mention as string | null) ?? null)
+        : input.discordMention && input.discordMention.trim().length > 0
+          ? input.discordMention.trim()
+          : null;
+
     const nowSec = Math.floor(Date.now() / 1000);
     this.db
       .prepare(
         `
-        INSERT INTO user_notification_settings (user_id, buy_webhook_url, sell_same_as_buy, sell_webhook_url, updated_at)
-        VALUES (?, ?, ?, ?, ?)
+        INSERT INTO user_notification_settings (user_id, buy_webhook_url, sell_same_as_buy, sell_webhook_url, discord_mention, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT(user_id) DO UPDATE SET
           buy_webhook_url = excluded.buy_webhook_url,
           sell_same_as_buy = excluded.sell_same_as_buy,
           sell_webhook_url = excluded.sell_webhook_url,
+          discord_mention = excluded.discord_mention,
           updated_at = excluded.updated_at
       `
       )
-      .run(userId, nextBuy, input.sellSameAsBuy ? 1 : 0, nextSell, nowSec);
+      .run(userId, nextBuy, input.sellSameAsBuy ? 1 : 0, nextSell, nextMention, nowSec);
 
     return this.getNotificationSettings(userId);
   }
 
-  getResolvedWebhookUrl(userId: string, direction: AlertDirection): string | null {
+  getResolvedDiscordTarget(
+    userId: string,
+    direction: AlertDirection
+  ): { webhookUrl: string | null; mention: string | null } {
     const row = this.db
       .prepare('SELECT * FROM user_notification_settings WHERE user_id = ?')
       .get(userId) as Record<string, unknown> | undefined;
-    if (!row) return null;
+    if (!row) return { webhookUrl: null, mention: null };
 
     const sellSame = Number(row.sell_same_as_buy) === 1;
     const rawEncrypted =
@@ -924,8 +948,14 @@ export class AlbionDatabase {
           ? (row.buy_webhook_url as string | null)
           : (row.sell_webhook_url as string | null);
 
-    if (!rawEncrypted) return null;
-    return decryptSecret(rawEncrypted);
+    return {
+      webhookUrl: rawEncrypted ? decryptSecret(rawEncrypted) : null,
+      mention: row.discord_mention ? String(row.discord_mention) : null,
+    };
+  }
+
+  getResolvedWebhookUrl(userId: string, direction: AlertDirection): string | null {
+    return this.getResolvedDiscordTarget(userId, direction).webhookUrl;
   }
 
   // ---------------------------------------------------------------------------
