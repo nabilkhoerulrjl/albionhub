@@ -1,14 +1,24 @@
 import { useEffect, useState } from 'react';
+import type { PortfolioSummary } from '../types/gold';
+
+type CalcMode = 'buy' | 'sell';
 
 interface ProfitCalculatorCardProps {
   buyAskPrice: number | null;
+  sellBidPrice: number | null;
+  portfolio: PortfolioSummary | null;
   onQuickLogBuy: (goldAmount: number, pricePerGold: number, note: string) => Promise<void>;
+  onQuickLogSell: (goldAmount: number, pricePerGold: number, note: string) => Promise<void>;
 }
 
 export function ProfitCalculatorCard({
   buyAskPrice,
+  sellBidPrice,
+  portfolio,
   onQuickLogBuy,
+  onQuickLogSell,
 }: ProfitCalculatorCardProps) {
+  const [mode, setMode] = useState<CalcMode>('buy');
   const [goldAmount, setGoldAmount] = useState('500');
   const [buyPrice, setBuyPrice] = useState('');
   const [sellPrice, setSellPrice] = useState('');
@@ -22,6 +32,39 @@ export function ProfitCalculatorCard({
       setSellPrice(String(Math.round(buyAskPrice * 1.05)));
     }
   }, [buyAskPrice, buyPrice]);
+
+  const handleSwitchMode = (nextMode: CalcMode) => {
+    setMode(nextMode);
+    if (nextMode === 'sell') {
+      // Auto-load user's live Trade Journal holdings & avg entry + current Sell Bid
+      if (portfolio && portfolio.netGold > 0) {
+        setGoldAmount(String(portfolio.netGold));
+        if (portfolio.avgBuyPrice) {
+          setBuyPrice(String(portfolio.avgBuyPrice));
+        }
+      }
+      if (sellBidPrice) {
+        setSellPrice(String(sellBidPrice));
+      }
+    } else {
+      if (buyAskPrice) {
+        setBuyPrice(String(buyAskPrice));
+        setSellPrice(String(Math.round(buyAskPrice * 1.05)));
+      }
+    }
+  };
+
+  const handleLoadHoldings = () => {
+    if (portfolio && portfolio.netGold > 0) {
+      setGoldAmount(String(portfolio.netGold));
+      if (portfolio.avgBuyPrice) {
+        setBuyPrice(String(portfolio.avgBuyPrice));
+      }
+    }
+    if (sellBidPrice) {
+      setSellPrice(String(sellBidPrice));
+    }
+  };
 
   const qty = Math.max(0, Number(goldAmount) || 0);
   const buy = Math.max(0, Number(buyPrice) || 0);
@@ -43,42 +86,99 @@ export function ProfitCalculatorCard({
   };
 
   const handleQuickLog = async () => {
-    if (qty <= 0 || buy <= 0) return;
+    if (qty <= 0) return;
     setLogging(true);
     try {
-      await onQuickLogBuy(qty, buy, `Target sell: ${sell.toLocaleString('en-US')} Silver`);
+      if (mode === 'buy') {
+        if (buy <= 0) return;
+        await onQuickLogBuy(qty, buy, `Target sell: ${sell.toLocaleString('en-US')} Silver`);
+      } else {
+        if (sell <= 0) return;
+        const pnlStr = `${netProfit >= 0 ? '+' : ''}${netProfit.toLocaleString('en-US')} Silver (${roiPct >= 0 ? '+' : ''}${roiPct.toFixed(2)}%)`;
+        await onQuickLogSell(qty, sell, `Est. P/L: ${pnlStr}`);
+      }
     } finally {
       setLogging(false);
     }
   };
 
+  const hasHoldings = Boolean(portfolio && portfolio.netGold > 0);
+
   return (
     <section className="metis-card p-3 mb-3">
-      <div className="d-flex align-items-center justify-content-between mb-3">
+      <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
         <div>
           <h2 className="h6 mb-0 fw-bold d-flex align-items-center gap-2">
             <i className="bi bi-calculator-fill text-warning" />
             Profit &amp; Loss Calculator
           </h2>
           <div className="text-body-secondary" style={{ fontSize: '0.75rem' }}>
-            Uses Buy Gold (Ask) for capital &amp; Target Sell (Bid) for proceeds
+            {mode === 'buy'
+              ? 'Plan a Gold buy using Ask price & Target Sell (Bid)'
+              : 'Simulate selling your Gold holdings at current or target Bid'}
           </div>
         </div>
-        {buyAskPrice && (
+
+        {/* Mode Switcher: Plan Buy | Simulate Sell */}
+        <div className="pill-group" role="group" aria-label="Calculator mode">
+          <button
+            type="button"
+            className={`pill-btn ${mode === 'buy' ? 'active' : ''}`}
+            onClick={() => handleSwitchMode('buy')}
+          >
+            Plan Buy
+          </button>
+          <button
+            type="button"
+            className={`pill-btn ${mode === 'sell' ? 'active' : ''}`}
+            onClick={() => handleSwitchMode('sell')}
+          >
+            Simulate Sell
+          </button>
+        </div>
+      </div>
+
+      {/* Quick Fill Action Row */}
+      <div className="d-flex flex-wrap align-items-center justify-content-end gap-2 mb-2">
+        {mode === 'buy' && buyAskPrice && (
           <button
             type="button"
             className="btn btn-sm btn-outline-secondary py-0 px-2"
-            style={{ fontSize: '0.74rem' }}
+            style={{ fontSize: '0.72rem' }}
             onClick={() => setBuyPrice(String(buyAskPrice))}
           >
             Use Buy Ask ({buyAskPrice.toLocaleString('en-US')})
+          </button>
+        )}
+        {mode === 'sell' && hasHoldings && (
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-primary py-0 px-2"
+            style={{ fontSize: '0.72rem' }}
+            onClick={handleLoadHoldings}
+            title="Fill Gold qty & Avg Entry from My Gold Trade Journal + current Sell Bid"
+          >
+            <i className="bi bi-journal-check me-1" />
+            Use My Holdings ({portfolio!.netGold.toLocaleString('en-US')} Gold)
+          </button>
+        )}
+        {mode === 'sell' && sellBidPrice && (
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-secondary py-0 px-2"
+            style={{ fontSize: '0.72rem' }}
+            onClick={() => setSellPrice(String(sellBidPrice))}
+          >
+            Use Sell Bid ({sellBidPrice.toLocaleString('en-US')})
           </button>
         )}
       </div>
 
       <div className="row g-2 mb-3">
         <div className="col-6">
-          <label className="form-label small text-body-secondary mb-1">Gold Amount</label>
+          <label className="form-label small text-body-secondary mb-1">
+            {mode === 'buy' ? 'Gold Amount' : 'Gold to Sell'}
+          </label>
           <input
             type="number"
             className="form-control form-control-sm font-mono"
@@ -105,7 +205,9 @@ export function ProfitCalculatorCard({
         </div>
 
         <div className="col-6">
-          <label className="form-label small text-body-secondary mb-1">Buy Price (Ask)</label>
+          <label className="form-label small text-body-secondary mb-1">
+            {mode === 'buy' ? 'Buy Price (Ask)' : 'My Avg Buy Price'}
+          </label>
           <input
             type="number"
             className="form-control form-control-sm font-mono"
@@ -117,7 +219,7 @@ export function ProfitCalculatorCard({
 
         <div className="col-6">
           <label className="form-label small text-body-secondary mb-1 d-flex justify-content-between">
-            <span>Target Sell</span>
+            <span>{mode === 'buy' ? 'Target Sell' : 'Sell Price (Bid)'}</span>
             <span className="d-inline-flex gap-1">
               {[3, 5, 10].map((pct) => (
                 <button
@@ -146,14 +248,22 @@ export function ProfitCalculatorCard({
       <div className="row g-2 mb-3">
         <div className="col-6">
           <div className="stat-chip w-100">
-            <div className="stat-label">Capital Required</div>
-            <div className="stat-value font-mono">{totalCapital.toLocaleString('en-US')} Silver</div>
+            <div className="stat-label">
+              {mode === 'buy' ? 'Capital Required' : 'Silver Received'}
+            </div>
+            <div className="stat-value font-mono">
+              {(mode === 'buy' ? totalCapital : totalProceeds).toLocaleString('en-US')} Silver
+            </div>
           </div>
         </div>
         <div className="col-6">
           <div className="stat-chip w-100">
-            <div className="stat-label">Break-even Sell</div>
-            <div className="stat-value font-mono">{breakEvenSell.toLocaleString('en-US')} Silver</div>
+            <div className="stat-label">
+              {mode === 'buy' ? 'Break-even Sell' : 'Original Cost'}
+            </div>
+            <div className="stat-value font-mono">
+              {(mode === 'buy' ? breakEvenSell : totalCapital).toLocaleString('en-US')} Silver
+            </div>
           </div>
         </div>
         <div className="col-12">
@@ -169,7 +279,9 @@ export function ProfitCalculatorCard({
             }}
           >
             <div>
-              <div className="stat-label">Estimated Net Profit / Loss</div>
+              <div className="stat-label">
+                {mode === 'buy' ? 'Estimated Net Profit / Loss' : 'Realized Profit / Loss if Sold'}
+              </div>
               <div
                 className="stat-value font-mono fs-6"
                 style={{
@@ -197,12 +309,16 @@ export function ProfitCalculatorCard({
 
       <button
         type="button"
-        className="btn btn-sm btn-outline-primary w-100"
-        disabled={logging || qty <= 0 || buy <= 0}
+        className={`btn btn-sm w-100 ${mode === 'buy' ? 'btn-outline-primary' : 'btn-outline-danger'}`}
+        disabled={logging || qty <= 0 || (mode === 'buy' ? buy <= 0 : sell <= 0)}
         onClick={() => void handleQuickLog()}
       >
-        <i className="bi bi-journal-plus me-1" />
-        {logging ? 'Saving...' : `Log Buy (${qty.toLocaleString('en-US')} Gold @ ${buy.toLocaleString('en-US')}) to Journal`}
+        <i className={`bi ${mode === 'buy' ? 'bi-journal-plus' : 'bi-journal-minus'} me-1`} />
+        {logging
+          ? 'Saving...'
+          : mode === 'buy'
+            ? `Log Buy (${qty.toLocaleString('en-US')} Gold @ ${buy.toLocaleString('en-US')}) to Journal`
+            : `Log Sell (${qty.toLocaleString('en-US')} Gold @ ${sell.toLocaleString('en-US')}) to Journal`}
       </button>
     </section>
   );

@@ -352,12 +352,21 @@ export function GoldMarketPage({
         <div className="col-lg-5">
           <ProfitCalculatorCard
             buyAskPrice={data?.summary.estimatedBuyPrice ?? currentPrice}
+            sellBidPrice={data?.summary.estimatedSellPrice ?? currentPrice}
+            portfolio={portfolio}
             onQuickLogBuy={async (goldAmount, pricePerGold, note) => {
               if (!user) {
                 onRequireAuth();
                 return;
               }
               await handleAddTrade({ side: 'buy', goldAmount, pricePerGold, note });
+            }}
+            onQuickLogSell={async (goldAmount, pricePerGold, note) => {
+              if (!user) {
+                onRequireAuth();
+                return;
+              }
+              await handleAddTrade({ side: 'sell', goldAmount, pricePerGold, note });
             }}
           />
           {user ? (
