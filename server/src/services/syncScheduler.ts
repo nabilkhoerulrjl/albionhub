@@ -1,4 +1,5 @@
 import type { Response } from 'express';
+import { FARMING_CATALOG_BY_ID } from '../config/farmingCatalog.js';
 import {
   ALBION_SERVERS,
   BACKFILL_CHUNK_DAYS,
@@ -10,6 +11,7 @@ import {
 } from '../config/servers.js';
 import {
   db,
+  type FarmingCycleRecord,
   type GoldLiveQuoteRecord,
   type PriceAlertRecord,
   type UserWalletRecord,
@@ -45,6 +47,7 @@ class SyncScheduler {
     let minuteTick = 0;
     this.pollTimer = setInterval(() => {
       minuteTick += 1;
+      void this.evaluateHarvestReadyCycles();
       const utcMinute = new Date().getUTCMinutes();
       const isRolloverWindow = utcMinute <= 10;
       const pollMinutes = Math.max(1, Math.round(POLL_INTERVAL_MS / 60_000));
@@ -52,6 +55,8 @@ class SyncScheduler {
         void this.syncAllLatest();
       }
     }, 60_000);
+
+    void this.evaluateHarvestReadyCycles();
 
     // 4. SSE heartbeat every 30s to keep connections alive through proxies
     this.heartbeatTimer = setInterval(() => {
@@ -264,6 +269,85 @@ class SyncScheduler {
       });
     } catch (err) {
       console.warn('[SyncScheduler] Failed to send Discord webhook:', err);
+    }
+  }
+
+  private async evaluateHarvestReadyCycles(): Promise<void> {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const dueCycles = db.listDueHarvestNotifyCycles(nowSec);
+    if (dueCycles.length === 0) return;
+
+    for (const cycle of dueCycles) {
+      db.markHarvestNotified(cycle.id);
+      const spec = FARMING_CATALOG_BY_ID[cycle.cropId];
+      const cropName = spec ? `T${spec.tier} ${spec.name}` : cycle.cropId;
+
+      this.broadcastToUser(cycle.userId, cycle.server, 'harvest-ready', {
+        server: cycle.server,
+        cycle,
+        cropName,
+      });
+
+      const settings = db.getFarmingSettings(cycle.userId, cycle.server);
+      if (!settings.discordHarvestPing) continue;
+
+      const buyTarget = db.getResolvedDiscordTarget(cycle.userId, 'below');
+      const sellTarget = db.getResolvedDiscordTarget(cycle.userId, 'above');
+      const webhookUrl = buyTarget.webhookUrl ?? sellTarget.webhookUrl;
+      const mention = buyTarget.mention ?? sellTarget.mention;
+      if (webhookUrl) {
+        await this.sendHarvestDiscordWebhook(cycle, cropName, webhookUrl, mention);
+      }
+    }
+  }
+
+  private async sendHarvestDiscordWebhook(
+    cycle: FarmingCycleRecord,
+    cropName: string,
+    url: string,
+    mention: string | null
+  ): Promise<void> {
+    if (
+      !url.startsWith('https://discord.com/api/webhooks/') &&
+      !url.startsWith('https://discordapp.com/api/webhooks/')
+    ) {
+      return;
+    }
+
+    const serverLabel = ALBION_SERVERS[cycle.server].label;
+    const description = [
+      `**Island City:** \`${cycle.city}\` (${serverLabel})`,
+      `**Crop / Herb:** \`${cropName}\` — **${cycle.plotCount} Plot(s)** (${cycle.seedsPlanted} spots)`,
+      cycle.note ? `**Note:** ${cycle.note}` : null,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const payload: Record<string, unknown> = {
+      username: 'AlbionHub Island Farming',
+      embeds: [
+        {
+          title: `🌱 Island Harvest Ready — ${cycle.city}`,
+          description,
+          color: 0x22c55e,
+          timestamp: new Date().toISOString(),
+        },
+      ],
+    };
+
+    if (mention) {
+      payload.content = mention;
+      payload.allowed_mentions = { parse: ['users', 'roles', 'everyone'] };
+    }
+
+    try {
+      await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+    } catch (err) {
+      console.warn('[SyncScheduler] Failed to send Harvest Discord webhook:', err);
     }
   }
 

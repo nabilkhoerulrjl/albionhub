@@ -1,5 +1,9 @@
+import {
+  getAllFarmingAodpItemIds,
+  type IslandCityId,
+} from '../config/farmingCatalog.js';
 import { ALBION_SERVERS, type AlbionServerId } from '../config/servers.js';
-import type { GoldTick } from '../db/database.js';
+import { db, type AodpCachedPriceEntry, type GoldTick } from '../db/database.js';
 
 interface AodpGoldRawItem {
   price: number;
@@ -103,4 +107,86 @@ export async function fetchGoldRange(
   const url = `${baseUrl}/api/v2/stats/gold.json?date=${dateParam}&end_date=${endDateParam}`;
   const raw = await fetchJsonWithRetry<AodpGoldRawItem[]>(url);
   return normalizeGoldPayload(raw);
+}
+
+interface AodpMarketPriceRawItem {
+  item_id: string;
+  city: string;
+  quality: number;
+  sell_price_min: number;
+  sell_price_min_date?: string;
+  buy_price_max: number;
+  buy_price_max_date?: string;
+}
+
+const CITY_PRICE_CACHE_TTL_SEC = 15 * 60; // 15 minutes
+
+export async function fetchFarmingCityPrices(
+  server: AlbionServerId,
+  city: IslandCityId,
+  forceRefresh = false
+): Promise<{ prices: Record<string, AodpCachedPriceEntry>; fetchedAt: number; fromCache: boolean }> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const cached = db.getCachedCityPrices(server, city);
+
+  if (!forceRefresh && cached && nowSec - cached.fetchedAt < CITY_PRICE_CACHE_TTL_SEC) {
+    return { prices: cached.prices, fetchedAt: cached.fetchedAt, fromCache: true };
+  }
+
+  // Cooldown guard even on manual forceRefresh (minimum 45s) to protect against AODP 429
+  if (forceRefresh && cached && nowSec - cached.fetchedAt < 45) {
+    return { prices: cached.prices, fetchedAt: cached.fetchedAt, fromCache: true };
+  }
+
+  try {
+    const baseUrl = ALBION_SERVERS[server].baseUrl;
+    const itemIds = getAllFarmingAodpItemIds().join(',');
+    const url = `${baseUrl}/api/v2/stats/prices/${itemIds}.json?locations=${encodeURIComponent(city)}`;
+    const raw = await fetchJsonWithRetry<AodpMarketPriceRawItem[]>(url, 1);
+
+    const prices: Record<string, AodpCachedPriceEntry> = {};
+    if (Array.isArray(raw)) {
+      for (const row of raw) {
+        if (!row?.item_id) continue;
+        const sellMin = Number(row.sell_price_min) || 0;
+        const buyMax = Number(row.buy_price_max) || 0;
+        const prev = prices[row.item_id];
+
+        const nextSell =
+          sellMin > 0
+            ? prev && prev.sellPriceMin > 0
+              ? Math.min(prev.sellPriceMin, sellMin)
+              : sellMin
+            : (prev?.sellPriceMin ?? 0);
+        const nextBuy =
+          buyMax > 0
+            ? prev && prev.buyPriceMax > 0
+              ? Math.max(prev.buyPriceMax, buyMax)
+              : buyMax
+            : (prev?.buyPriceMax ?? 0);
+
+        const dateStr =
+          row.sell_price_min_date && !row.sell_price_min_date.startsWith('0001-')
+            ? row.sell_price_min_date
+            : row.buy_price_max_date && !row.buy_price_max_date.startsWith('0001-')
+              ? row.buy_price_max_date
+              : (prev?.updatedAt ?? null);
+
+        prices[row.item_id] = {
+          sellPriceMin: nextSell,
+          buyPriceMax: nextBuy,
+          updatedAt: dateStr,
+        };
+      }
+    }
+
+    const fetchedAt = db.setCachedCityPrices(server, city, prices);
+    return { prices, fetchedAt, fromCache: false };
+  } catch (err) {
+    console.warn(`[AODP] Failed fetching farming prices for ${server}/${city}:`, err);
+    if (cached) {
+      return { prices: cached.prices, fetchedAt: cached.fetchedAt, fromCache: true };
+    }
+    return { prices: {}, fetchedAt: nowSec, fromCache: false };
+  }
 }
