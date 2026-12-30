@@ -4,8 +4,8 @@
 - **Production URL:** `https://albionhub.qwerty.ai.id`
 - **Repository:** `https://github.com/nabilkhoerulrjl/albionhub.git` (Primary branch: `master`)
 - **Maintainer:** Teras Tangkas (`https://terastangkastech.my.id/`)
-- **Document Status:** Updated — v1.1 Live in Production (Gold Market MVP + Multi-User Auth + Per-User Discord Settings + Watcher v2.0 Pixel Digit Matcher + Technical SEO + Jenkins CI/CD Discord Notif)
-- **Last Updated:** 2026-12-27
+- **Document Status:** Updated — v1.2 Live in Production (Gold Market MVP Complete + Multi-User Auth + Per-User Discord Settings & Ping + Plan Buy/Simulate Sell Calculator + Watcher v2.0 Pixel Digit Matcher + Technical SEO + Jenkins CI/CD Discord Notif)
+- **Last Updated:** 2026-12-30
 
 ---
 
@@ -30,7 +30,7 @@ Pemain Albion Online yang aktif berinvestasi dan melakukan trading **Gold** meng
 - **Gold Market Dashboard** (Stockbit-style) untuk 3 server (default: `Asia (East)`).
 - **Interactive Charting** (TradingView Lightweight Charts v4): `Baseline` (default), `Candle`, `Area`; switcher **`Avg | Buy | Sell`**; hover legend lengkap (`Avg`, `Buy ~...`, `Sell ~...`); Range `1D` (default) hingga `ALL`; SMA `7D`, `14D`, `30D`.
 - **Historical Data Archiving** dari Albion Online Data Project (AODP) ke SQLite lokal (1-year backfill + smart top-of-hour polling + real-time SSE).
-- **Trading Tools:** Profit & Loss Calculator (berbasis Buy Gold Ask & Target Sell Bid), My Gold Trade Journal (Safe View/Edit mode + konfirmasi hapus), Price Alerts (Inline Edit + Per-User Discord Webhook Settings 1x setup + Test button).
+- **Trading Tools:** Profit & Loss Calculator (2 mode: **`Plan Buy`** & **`Simulate Sell`** terintegrasi Trade Journal), My Gold Trade Journal (Safe View/Edit mode + konfirmasi hapus), Price Alerts (Inline Edit + Per-User Discord Webhook Settings 1x setup + Mention/Ping User + Test button).
 - **Multi-User Authentication & Security:** Local Register/Login + Google SSO (OAuth 2.0), dedicated `/login` & `/register` pages, per-user data isolation.
 - **Windows Auto Screen Watcher (v2.0 — Plan B):** 1-click personalized `.zip` download dengan **Deterministic C# Pixel Digit Template Matcher (0–9)** + Windows Built-in OCR (100% gratis, offline, ToS-safe).
 - **Technical & On-Page SEO:** Meta tags, Canonical, Open Graph (`1200x630` `og-image.png`), Twitter Card, JSON-LD (`WebApplication` + `FAQPage`), `/robots.txt`, `/sitemap.xml`, dan FAQ Accordion.
@@ -62,16 +62,15 @@ Pemain Albion Online yang aktif berinvestasi dan melakukan trading **Gold** meng
 - **Target Lines:** Garis putus-putus horizontal otomatis untuk setiap **Price Alert** aktif milik user.
 
 ### 3.3 Trading & Investment Tools
-1. **Profit & Loss Calculator:**
-   - Menggunakan **Buy Price (Ask)** asli (tombol **`Use Buy Ask`**) dan **Target Sell (Bid)** (dengan shortcut `+3%`, `+5%`, `+10%`), plus kolom opsional **`Extra Slippage (Silver)`** (default `0`).
-   - Menghitung `Capital Required` (100% cocok dengan Silver asli yang keluar di game), `Break-Even Sell`, `Estimated Net Profit / Loss`, dan `ROI %`.
-   - Tombol 1-klik **`Log Buy to Journal`**.
+1. **Profit & Loss Calculator (`Plan Buy` & `Simulate Sell`):**
+   - **Tab `Plan Buy`:** Menggunakan **Buy Price (Ask)** asli (tombol **`Use Buy Ask`**) dan **Target Sell (Bid)** (shortcut `+3%`, `+5%`, `+10%`), plus kolom opsional **`Extra Slippage (Silver)`** (default `0`). Menghitung `Capital Required`, `Break-Even Sell`, `Estimated Net Profit / Loss`, `ROI %`, serta tombol 1-klik **`Log Buy (...) to Journal`**.
+   - **Tab `Simulate Sell`:** Simulasi penjualan Gold yang sudah dimiliki dengan tombol **`Use My Holdings`** (otomatis mengisi jumlah `HOLDINGS` & `AVG ENTRY` dari Trade Journal) dan **`Use Sell Bid`**, menampilkan **`Silver Received`**, **`Original Cost`**, **`Realized Profit / Loss if Sold`** (`ROI %`), serta tombol 1-klik **`Log Sell (...) to Journal`**.
 2. **My Gold Trade Journal:**
    - Mencatat transaksi `BUY Gold` & `SELL Gold` dengan tombol dinamis **`Fill Buy Ask`** / **`Fill Sell Bid`**.
    - Menghitung otomatis `Holdings`, `Avg Entry` (weighted average), `Unrealized P/L` (live), dan `Realized P/L`.
    - **Safe View / Edit Mode:** Default dalam *View Mode* bersih (tanpa tombol hapus yang rawan kepencet). Klik tombol **`Edit`** untuk masuk *Manage Mode* dengan **Edit inline** (`PATCH /api/gold/trades/:id`) dan **Konfirmasi Hapus inline (`Confirm / No`)**.
 3. **Price Alerts & Per-User Discord Settings:**
-   - **Per-User Discord Webhook Settings (1x Setup):** Tersimpan terenkripsi AES-256-GCM per akun — atur **Buy Alerts Webhook**, lalu pilih switch **"Sell Alerts use the same Buy Webhook channel"** (default aktif) atau isi **Sell Alerts Webhook** terpisah, lengkap dengan tombol **`Test Buy` / `Test Sell`** dan **`Clear`**.
+   - **Per-User Discord Webhook Settings (1x Setup):** Tersimpan terenkripsi AES-256-GCM per akun — atur **Buy Alerts Webhook**, pilih switch **"Sell Alerts use the same Buy Webhook channel"** (default aktif) atau isi **Sell Alerts Webhook** terpisah, plus kolom opsional **`Ping / Mention User`** (mendukung Discord User ID 17–20 digit → otomatis `<@ID>`, `<@&RoleID>`, `@everyone`, atau `@here` dengan `allowed_mentions` agar HP/PC langsung bunyi ping), lengkap dengan tombol **`Test Buy` / `Test Sell`** dan **`Clear`**.
    - Form **`Add Alert`** ringkas tanpa perlu paste ulang URL Discord.
    - Mendukung **Browser Notification**, **Inline Edit Alert** (`PATCH /api/gold/alerts/:id`), **`Re-arm`**, dan **`Delete`**.
 
@@ -114,7 +113,7 @@ Pemain Albion Online yang aktif berinvestasi dan melakukan trading **Gold** meng
 | `server_calibration` | Spread % terkalibrasi per `(user_id, server)`. |
 | `user_wallets` | Saldo `gold_balance` & `silver_balance` per `(user_id, server)`. |
 | `agent_tokens` | Personal API Key (`ah_...`) per user untuk Watcher (mendukung rotasi key). |
-| `user_notification_settings` | Pengaturan Discord Webhook per user (`buy_webhook_url`, `sell_same_as_buy`, `sell_webhook_url` terenkripsi AES-256-GCM). |
+| `user_notification_settings` | Pengaturan Discord Webhook per user (`buy_webhook_url`, `sell_same_as_buy`, `sell_webhook_url` terenkripsi AES-256-GCM, dan `discord_mention`). |
 | `price_alerts` | Target harga per `(user_id, server)` + dukungan legacy per-alert encrypted webhook. |
 | `gold_trades` | Jurnal transaksi Buy/Sell Gold per `(user_id, server)`. |
 
