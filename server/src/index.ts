@@ -7,7 +7,9 @@ import { authContext } from './middleware/authContext.js';
 import { securityHeaders } from './middleware/security.js';
 import { agentRouter } from './routes/agentRoutes.js';
 import { authRouter } from './routes/authRoutes.js';
+import { farmingRouter } from './routes/farmingRoutes.js';
 import { goldRouter } from './routes/goldRoutes.js';
+import { pocketRouter } from './routes/pocketRoutes.js';
 import { syncScheduler } from './services/syncScheduler.js';
 
 const PORT = Number(process.env.PORT) || 3001;
@@ -42,6 +44,8 @@ app.get('/api/health', (_req, res) => {
 app.use('/api/auth', authRouter);
 app.use('/api/gold', goldRouter);
 app.use('/api/agent', agentRouter);
+app.use('/api/pockets', pocketRouter);
+app.use('/api/farming', farmingRouter);
 
 // Serve built frontend SPA directly when running in single-container production mode
 if (STATIC_DIR && fs.existsSync(STATIC_DIR)) {

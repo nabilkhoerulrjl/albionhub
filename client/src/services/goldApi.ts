@@ -337,6 +337,7 @@ export interface GoldStreamCallbacks {
   onAlertTriggered?: (payload: { currentPrice: number; alert: PriceAlert }) => void;
   onLiveQuote?: (liveQuote: GoldLiveQuote) => void;
   onWalletUpdate?: (wallet: UserWallet) => void;
+  onHarvestReady?: (payload: { cropName: string; cycle: { id: string; city: string; plotCount: number } }) => void;
   onConnectionChange?: (connected: boolean) => void;
 }
 
@@ -411,6 +412,18 @@ export function subscribeGoldStream(
     try {
       const parsed = JSON.parse((ev as MessageEvent).data) as { wallet: UserWallet };
       callbacks.onWalletUpdate?.(parsed.wallet);
+    } catch {
+      // ignore malformed payload
+    }
+  });
+
+  source.addEventListener('harvest-ready', (ev) => {
+    try {
+      const parsed = JSON.parse((ev as MessageEvent).data) as {
+        cropName: string;
+        cycle: { id: string; city: string; plotCount: number };
+      };
+      callbacks.onHarvestReady?.(parsed);
     } catch {
       // ignore malformed payload
     }

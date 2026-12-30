@@ -3,6 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import {
+  DEFAULT_ISLAND_CITY,
+  isValidIslandCity,
+  type IslandCityId,
+} from '../config/farmingCatalog.js';
 import type { AlbionServerId } from '../config/servers.js';
 import { decryptSecret, encryptSecret, generateToken, sha256 } from '../utils/crypto.js';
 
@@ -97,6 +102,112 @@ export interface UserWalletRecord {
   goldBalance: number;
   silverBalance: number;
   updatedAt: number;
+}
+
+export type PocketRole = 'working_capital' | 'business_cash' | 'profit_vault' | 'custom';
+
+export type PocketTxType =
+  | 'allocate'
+  | 'withdraw'
+  | 'transfer_in'
+  | 'transfer_out'
+  | 'expense'
+  | 'income'
+  | 'crop_plant'
+  | 'crop_refund'
+  | 'principal_return'
+  | 'profit_split';
+
+export interface VirtualPocketRecord {
+  id: string;
+  userId: string;
+  server: AlbionServerId;
+  name: string;
+  slugRole: PocketRole;
+  icon: string;
+  color: string;
+  balance: number;
+  targetAmount: number | null;
+  sortOrder: number;
+  isSystem: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PocketTransactionRecord {
+  id: string;
+  userId: string;
+  server: AlbionServerId;
+  pocketId: string;
+  pocketName: string;
+  cycleId: string | null;
+  txType: PocketTxType;
+  amount: number;
+  balanceAfter: number;
+  note: string | null;
+  createdAt: number;
+}
+
+export interface WalletDeltaSessionRecord {
+  userId: string;
+  server: AlbionServerId;
+  startSilver: number;
+  startedAt: number;
+}
+
+export interface ProfitSplitRule {
+  pocketId: string;
+  percent: number;
+}
+
+export interface FarmingSettingsRecord {
+  userId: string;
+  server: AlbionServerId;
+  islandCity: IslandCityId;
+  maxPlots: number;
+  isPremium: boolean;
+  capitalPocketId: string | null;
+  profitSplits: ProfitSplitRule[];
+  discordHarvestPing: boolean;
+  updatedAt: number;
+}
+
+export type FarmingCycleStatus = 'PLANTED' | 'HARVESTED' | 'SETTLED';
+
+export interface FarmingCycleRecord {
+  id: string;
+  userId: string;
+  server: AlbionServerId;
+  city: IslandCityId;
+  cropId: string;
+  plotCount: number;
+  seedsPlanted: number;
+  seedsBought: number;
+  useFocus: boolean;
+  isPremium: boolean;
+  capitalPocketId: string | null;
+  seedCostSilver: number;
+  extraCostSilver: number;
+  status: FarmingCycleStatus;
+  plantedAt: number;
+  harvestReadyAt: number;
+  harvestNotifySent: boolean;
+  harvestQty: number;
+  seedReturned: number;
+  soldQty: number;
+  soldRevenueSilver: number;
+  keptQty: number;
+  keptEstValueSilver: number;
+  principalReturnedSilver: number;
+  netCashProfitSilver: number;
+  note: string | null;
+  settledAt: number | null;
+}
+
+export interface AodpCachedPriceEntry {
+  sellPriceMin: number;
+  buyPriceMax: number;
+  updatedAt: string | null;
 }
 
 export const DEFAULT_SPREAD_PERCENT = 0.3;
@@ -245,6 +356,106 @@ export class AlbionDatabase {
         sell_webhook_url TEXT,
         discord_mention TEXT,
         updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS virtual_pockets (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        server TEXT NOT NULL,
+        name TEXT NOT NULL,
+        slug_role TEXT NOT NULL DEFAULT 'custom',
+        icon TEXT NOT NULL DEFAULT 'bi-wallet2',
+        color TEXT NOT NULL DEFAULT '#2563eb',
+        balance INTEGER NOT NULL DEFAULT 0,
+        target_amount INTEGER,
+        sort_order INTEGER NOT NULL DEFAULT 10,
+        is_system INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_virtual_pockets_user_server
+        ON virtual_pockets (user_id, server, sort_order ASC, created_at ASC);
+
+      CREATE TABLE IF NOT EXISTS pocket_transactions (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        server TEXT NOT NULL,
+        pocket_id TEXT NOT NULL REFERENCES virtual_pockets(id) ON DELETE CASCADE,
+        cycle_id TEXT,
+        tx_type TEXT NOT NULL,
+        amount INTEGER NOT NULL,
+        balance_after INTEGER NOT NULL,
+        note TEXT,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_pocket_tx_user_server
+        ON pocket_transactions (user_id, server, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS wallet_delta_sessions (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        server TEXT NOT NULL,
+        start_silver INTEGER NOT NULL,
+        started_at INTEGER NOT NULL,
+        PRIMARY KEY (user_id, server)
+      );
+
+      CREATE TABLE IF NOT EXISTS farming_settings (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        server TEXT NOT NULL,
+        island_city TEXT NOT NULL DEFAULT 'Bridgewatch',
+        max_plots INTEGER NOT NULL DEFAULT 16,
+        is_premium INTEGER NOT NULL DEFAULT 1,
+        capital_pocket_id TEXT,
+        profit_split_json TEXT NOT NULL DEFAULT '[]',
+        discord_harvest_ping INTEGER NOT NULL DEFAULT 1,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (user_id, server)
+      );
+
+      CREATE TABLE IF NOT EXISTS farming_cycles (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        server TEXT NOT NULL,
+        city TEXT NOT NULL DEFAULT 'Bridgewatch',
+        crop_id TEXT NOT NULL,
+        plot_count INTEGER NOT NULL,
+        seeds_planted INTEGER NOT NULL,
+        seeds_bought INTEGER NOT NULL DEFAULT 0,
+        use_focus INTEGER NOT NULL DEFAULT 0,
+        is_premium INTEGER NOT NULL DEFAULT 1,
+        capital_pocket_id TEXT,
+        seed_cost_silver INTEGER NOT NULL DEFAULT 0,
+        extra_cost_silver INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'PLANTED' CHECK (status IN ('PLANTED', 'HARVESTED', 'SETTLED')),
+        planted_at INTEGER NOT NULL,
+        harvest_ready_at INTEGER NOT NULL,
+        harvest_notify_sent INTEGER NOT NULL DEFAULT 0,
+        harvest_qty INTEGER NOT NULL DEFAULT 0,
+        seed_returned INTEGER NOT NULL DEFAULT 0,
+        sold_qty INTEGER NOT NULL DEFAULT 0,
+        sold_revenue_silver INTEGER NOT NULL DEFAULT 0,
+        kept_qty INTEGER NOT NULL DEFAULT 0,
+        kept_est_value_silver INTEGER NOT NULL DEFAULT 0,
+        principal_returned_silver INTEGER NOT NULL DEFAULT 0,
+        net_cash_profit_silver INTEGER NOT NULL DEFAULT 0,
+        note TEXT,
+        settled_at INTEGER
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_farming_cycles_user_server
+        ON farming_cycles (user_id, server, planted_at DESC);
+
+      CREATE INDEX IF NOT EXISTS idx_farming_cycles_due_notify
+        ON farming_cycles (status, harvest_notify_sent, harvest_ready_at);
+
+      CREATE TABLE IF NOT EXISTS aodp_item_price_cache (
+        server TEXT NOT NULL,
+        city TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        fetched_at INTEGER NOT NULL,
+        PRIMARY KEY (server, city)
       );
     `);
 
@@ -1240,6 +1451,1019 @@ export class AlbionDatabase {
       silverBalance: Number(row.silver_balance),
       updatedAt: Number(row.updated_at),
     };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Virtual Pockets (Dynamic Multi-Pocket System) & Auto-Delta Sessions
+  // ---------------------------------------------------------------------------
+  private mapPocketRow(row: Record<string, unknown>): VirtualPocketRecord {
+    return {
+      id: String(row.id),
+      userId: String(row.user_id),
+      server: row.server as AlbionServerId,
+      name: String(row.name),
+      slugRole: (row.slug_role as PocketRole) || 'custom',
+      icon: String(row.icon || 'bi-wallet2'),
+      color: String(row.color || '#2563eb'),
+      balance: Number(row.balance),
+      targetAmount:
+        row.target_amount !== null && row.target_amount !== undefined
+          ? Number(row.target_amount)
+          : null,
+      sortOrder: Number(row.sort_order),
+      isSystem: Number(row.is_system) === 1,
+      createdAt: Number(row.created_at),
+      updatedAt: Number(row.updated_at),
+    };
+  }
+
+  ensureDefaultPockets(userId: string, server: AlbionServerId): VirtualPocketRecord[] {
+    const countRow = this.db
+      .prepare('SELECT COUNT(*) AS cnt FROM virtual_pockets WHERE user_id = ? AND server = ?')
+      .get(userId, server) as { cnt: number };
+
+    if (Number(countRow.cnt) === 0) {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const defaults: Array<{
+        name: string;
+        role: PocketRole;
+        icon: string;
+        color: string;
+        order: number;
+      }> = [
+        {
+          name: 'Modal Berputar',
+          role: 'working_capital',
+          icon: 'bi-arrow-repeat',
+          color: '#2563eb',
+          order: 1,
+        },
+        {
+          name: 'Kas Perusahaan',
+          role: 'business_cash',
+          icon: 'bi-safe2',
+          color: '#0891b2',
+          order: 2,
+        },
+        {
+          name: 'Tabungan Keuntungan',
+          role: 'profit_vault',
+          icon: 'bi-piggy-bank',
+          color: '#16a34a',
+          order: 3,
+        },
+      ];
+
+      const stmt = this.db.prepare(`
+        INSERT INTO virtual_pockets (id, user_id, server, name, slug_role, icon, color, balance, target_amount, sort_order, is_system, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, 1, ?, ?)
+      `);
+      for (const d of defaults) {
+        stmt.run(
+          crypto.randomUUID(),
+          userId,
+          server,
+          d.name,
+          d.role,
+          d.icon,
+          d.color,
+          d.order,
+          nowSec,
+          nowSec
+        );
+      }
+    }
+
+    return this.listPockets(userId, server);
+  }
+
+  listPockets(userId: string, server: AlbionServerId): VirtualPocketRecord[] {
+    const rows = this.db
+      .prepare(
+        `
+        SELECT * FROM virtual_pockets
+        WHERE user_id = ? AND server = ?
+        ORDER BY sort_order ASC, created_at ASC
+      `
+      )
+      .all(userId, server) as Record<string, unknown>[];
+    return rows.map((r) => this.mapPocketRow(r));
+  }
+
+  getPocketById(userId: string, pocketId: string): VirtualPocketRecord | null {
+    const row = this.db
+      .prepare('SELECT * FROM virtual_pockets WHERE id = ? AND user_id = ?')
+      .get(pocketId, userId) as Record<string, unknown> | undefined;
+    return row ? this.mapPocketRow(row) : null;
+  }
+
+  createPocket(input: {
+    userId: string;
+    server: AlbionServerId;
+    name: string;
+    icon?: string;
+    color?: string;
+    initialBalance?: number;
+    targetAmount?: number | null;
+  }): VirtualPocketRecord {
+    this.ensureDefaultPockets(input.userId, input.server);
+    const id = crypto.randomUUID();
+    const nowSec = Math.floor(Date.now() / 1000);
+    const initial = Math.max(0, Math.round(input.initialBalance ?? 0));
+    const target =
+      input.targetAmount && input.targetAmount > 0 ? Math.round(input.targetAmount) : null;
+
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      this.db
+        .prepare(
+          `
+          INSERT INTO virtual_pockets (id, user_id, server, name, slug_role, icon, color, balance, target_amount, sort_order, is_system, created_at, updated_at)
+          VALUES (?, ?, ?, ?, 'custom', ?, ?, ?, ?, 10, 0, ?, ?)
+        `
+        )
+        .run(
+          id,
+          input.userId,
+          input.server,
+          input.name.trim().slice(0, 60),
+          (input.icon || 'bi-wallet2').slice(0, 40),
+          (input.color || '#8b5cf6').slice(0, 20),
+          initial,
+          target,
+          nowSec,
+          nowSec
+        );
+
+      if (initial > 0) {
+        this.db
+          .prepare(
+            `
+            INSERT INTO pocket_transactions (id, user_id, server, pocket_id, cycle_id, tx_type, amount, balance_after, note, created_at)
+            VALUES (?, ?, ?, ?, NULL, 'allocate', ?, ?, 'Initial pocket allocation', ?)
+          `
+          )
+          .run(crypto.randomUUID(), input.userId, input.server, id, initial, initial, nowSec);
+      }
+      this.db.exec('COMMIT;');
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    }
+
+    return this.getPocketById(input.userId, id)!;
+  }
+
+  updatePocket(
+    userId: string,
+    pocketId: string,
+    input: {
+      name: string;
+      icon?: string;
+      color?: string;
+      targetAmount?: number | null;
+    }
+  ): VirtualPocketRecord | null {
+    const existing = this.getPocketById(userId, pocketId);
+    if (!existing) return null;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const target =
+      input.targetAmount === undefined
+        ? existing.targetAmount
+        : input.targetAmount && input.targetAmount > 0
+          ? Math.round(input.targetAmount)
+          : null;
+
+    this.db
+      .prepare(
+        `
+        UPDATE virtual_pockets
+        SET name = ?, icon = ?, color = ?, target_amount = ?, updated_at = ?
+        WHERE id = ? AND user_id = ?
+      `
+      )
+      .run(
+        input.name.trim().slice(0, 60),
+        (input.icon || existing.icon).slice(0, 40),
+        (input.color || existing.color).slice(0, 20),
+        target,
+        nowSec,
+        pocketId,
+        userId
+      );
+
+    return this.getPocketById(userId, pocketId);
+  }
+
+  deletePocket(userId: string, pocketId: string): boolean {
+    const existing = this.getPocketById(userId, pocketId);
+    if (!existing || existing.isSystem) return false;
+    const res = this.db
+      .prepare('DELETE FROM virtual_pockets WHERE id = ? AND user_id = ? AND is_system = 0')
+      .run(pocketId, userId);
+    return Number(res.changes) > 0;
+  }
+
+  private adjustPocketBalanceInTx(params: {
+    userId: string;
+    server: AlbionServerId;
+    pocketId: string;
+    delta: number;
+    txType: PocketTxType;
+    cycleId?: string | null;
+    note?: string | null;
+    nowSec: number;
+  }): VirtualPocketRecord {
+    const pocket = this.getPocketById(params.userId, params.pocketId);
+    if (!pocket || pocket.server !== params.server) {
+      throw new Error('Selected Virtual Pocket not found.');
+    }
+    const nextBalance = pocket.balance + Math.round(params.delta);
+    if (nextBalance < 0) {
+      throw new Error(
+        `Insufficient balance in pocket "${pocket.name}" (available: ${pocket.balance.toLocaleString('en-US')} Silver).`
+      );
+    }
+
+    this.db
+      .prepare('UPDATE virtual_pockets SET balance = ?, updated_at = ? WHERE id = ? AND user_id = ?')
+      .run(nextBalance, params.nowSec, pocket.id, params.userId);
+
+    this.db
+      .prepare(
+        `
+        INSERT INTO pocket_transactions (id, user_id, server, pocket_id, cycle_id, tx_type, amount, balance_after, note, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `
+      )
+      .run(
+        crypto.randomUUID(),
+        params.userId,
+        params.server,
+        pocket.id,
+        params.cycleId ?? null,
+        params.txType,
+        Math.round(params.delta),
+        nextBalance,
+        params.note?.trim() || null,
+        params.nowSec
+      );
+
+    return this.getPocketById(params.userId, pocket.id)!;
+  }
+
+  transactPocket(input: {
+    userId: string;
+    server: AlbionServerId;
+    pocketId: string;
+    txType: 'allocate' | 'withdraw' | 'expense' | 'income';
+    amount: number;
+    note?: string | null;
+  }): VirtualPocketRecord {
+    const amt = Math.round(input.amount);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      throw new Error('Transaction amount must be a positive number.');
+    }
+    const signedDelta =
+      input.txType === 'allocate' || input.txType === 'income' ? amt : -amt;
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      const updated = this.adjustPocketBalanceInTx({
+        userId: input.userId,
+        server: input.server,
+        pocketId: input.pocketId,
+        delta: signedDelta,
+        txType: input.txType,
+        note: input.note,
+        nowSec,
+      });
+      this.db.exec('COMMIT;');
+      return updated;
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    }
+  }
+
+  transferBetweenPockets(input: {
+    userId: string;
+    server: AlbionServerId;
+    fromPocketId: string;
+    toPocketId: string;
+    amount: number;
+    note?: string | null;
+  }): { from: VirtualPocketRecord; to: VirtualPocketRecord } {
+    if (input.fromPocketId === input.toPocketId) {
+      throw new Error('Source and destination pockets must be different.');
+    }
+    const amt = Math.round(input.amount);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      throw new Error('Transfer amount must be a positive number.');
+    }
+
+    const fromPocket = this.getPocketById(input.userId, input.fromPocketId);
+    const toPocket = this.getPocketById(input.userId, input.toPocketId);
+    if (!fromPocket || !toPocket) {
+      throw new Error('Pocket not found.');
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const cleanNote = input.note?.trim() || null;
+
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      const updatedFrom = this.adjustPocketBalanceInTx({
+        userId: input.userId,
+        server: input.server,
+        pocketId: fromPocket.id,
+        delta: -amt,
+        txType: 'transfer_out',
+        note: cleanNote ? `To ${toPocket.name}: ${cleanNote}` : `Transfer to ${toPocket.name}`,
+        nowSec,
+      });
+      const updatedTo = this.adjustPocketBalanceInTx({
+        userId: input.userId,
+        server: input.server,
+        pocketId: toPocket.id,
+        delta: amt,
+        txType: 'transfer_in',
+        note: cleanNote ? `From ${fromPocket.name}: ${cleanNote}` : `Transfer from ${fromPocket.name}`,
+        nowSec,
+      });
+      this.db.exec('COMMIT;');
+      return { from: updatedFrom, to: updatedTo };
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    }
+  }
+
+  listPocketTransactions(
+    userId: string,
+    server: AlbionServerId,
+    limit = 60,
+    pocketId?: string
+  ): PocketTransactionRecord[] {
+    const rows = (
+      pocketId
+        ? this.db
+            .prepare(
+              `
+              SELECT t.*, p.name AS pocket_name
+              FROM pocket_transactions t
+              JOIN virtual_pockets p ON p.id = t.pocket_id
+              WHERE t.user_id = ? AND t.server = ? AND t.pocket_id = ?
+              ORDER BY t.created_at DESC, t.rowid DESC
+              LIMIT ?
+            `
+            )
+            .all(userId, server, pocketId, limit)
+        : this.db
+            .prepare(
+              `
+              SELECT t.*, p.name AS pocket_name
+              FROM pocket_transactions t
+              JOIN virtual_pockets p ON p.id = t.pocket_id
+              WHERE t.user_id = ? AND t.server = ?
+              ORDER BY t.created_at DESC, t.rowid DESC
+              LIMIT ?
+            `
+            )
+            .all(userId, server, limit)
+    ) as Record<string, unknown>[];
+
+    return rows.map((r) => ({
+      id: String(r.id),
+      userId: String(r.user_id),
+      server: r.server as AlbionServerId,
+      pocketId: String(r.pocket_id),
+      pocketName: String(r.pocket_name),
+      cycleId: r.cycle_id ? String(r.cycle_id) : null,
+      txType: r.tx_type as PocketTxType,
+      amount: Number(r.amount),
+      balanceAfter: Number(r.balance_after),
+      note: r.note ? String(r.note) : null,
+      createdAt: Number(r.created_at),
+    }));
+  }
+
+  startDeltaSession(
+    userId: string,
+    server: AlbionServerId,
+    startSilver: number
+  ): WalletDeltaSessionRecord {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const cleanSilver = Math.max(0, Math.round(startSilver));
+    this.db
+      .prepare(
+        `
+        INSERT INTO wallet_delta_sessions (user_id, server, start_silver, started_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(user_id, server) DO UPDATE SET
+          start_silver = excluded.start_silver,
+          started_at = excluded.started_at
+      `
+      )
+      .run(userId, server, cleanSilver, nowSec);
+
+    return { userId, server, startSilver: cleanSilver, startedAt: nowSec };
+  }
+
+  getDeltaSession(userId: string, server: AlbionServerId): WalletDeltaSessionRecord | null {
+    const row = this.db
+      .prepare('SELECT * FROM wallet_delta_sessions WHERE user_id = ? AND server = ?')
+      .get(userId, server) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    return {
+      userId: String(row.user_id),
+      server: row.server as AlbionServerId,
+      startSilver: Number(row.start_silver),
+      startedAt: Number(row.started_at),
+    };
+  }
+
+  clearDeltaSession(userId: string, server: AlbionServerId): void {
+    this.db
+      .prepare('DELETE FROM wallet_delta_sessions WHERE user_id = ? AND server = ?')
+      .run(userId, server);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Island Farming Settings, Cycles, Profit Splitter & AODP Price Cache
+  // ---------------------------------------------------------------------------
+  getFarmingSettings(userId: string, server: AlbionServerId): FarmingSettingsRecord {
+    const pockets = this.ensureDefaultPockets(userId, server);
+    const workingPocket = pockets.find((p) => p.slugRole === 'working_capital') ?? pockets[0] ?? null;
+    const profitPocket = pockets.find((p) => p.slugRole === 'profit_vault') ?? null;
+    const cashPocket = pockets.find((p) => p.slugRole === 'business_cash') ?? null;
+
+    const row = this.db
+      .prepare('SELECT * FROM farming_settings WHERE user_id = ? AND server = ?')
+      .get(userId, server) as Record<string, unknown> | undefined;
+
+    if (!row) {
+      const defaultSplits: ProfitSplitRule[] = [];
+      if (profitPocket && cashPocket) {
+        defaultSplits.push({ pocketId: profitPocket.id, percent: 80 });
+        defaultSplits.push({ pocketId: cashPocket.id, percent: 20 });
+      } else if (profitPocket) {
+        defaultSplits.push({ pocketId: profitPocket.id, percent: 100 });
+      }
+
+      const nowSec = Math.floor(Date.now() / 1000);
+      this.db
+        .prepare(
+          `
+          INSERT INTO farming_settings (user_id, server, island_city, max_plots, is_premium, capital_pocket_id, profit_split_json, discord_harvest_ping, updated_at)
+          VALUES (?, ?, ?, 16, 1, ?, ?, 1, ?)
+        `
+        )
+        .run(
+          userId,
+          server,
+          DEFAULT_ISLAND_CITY,
+          workingPocket?.id ?? null,
+          JSON.stringify(defaultSplits),
+          nowSec
+        );
+
+      return {
+        userId,
+        server,
+        islandCity: DEFAULT_ISLAND_CITY,
+        maxPlots: 16,
+        isPremium: true,
+        capitalPocketId: workingPocket?.id ?? null,
+        profitSplits: defaultSplits,
+        discordHarvestPing: true,
+        updatedAt: nowSec,
+      };
+    }
+
+    let parsedSplits: ProfitSplitRule[] = [];
+    try {
+      const arr = JSON.parse(String(row.profit_split_json || '[]')) as ProfitSplitRule[];
+      if (Array.isArray(arr)) {
+        const validPocketIds = new Set(pockets.map((p) => p.id));
+        parsedSplits = arr.filter(
+          (s) =>
+            s &&
+            typeof s.pocketId === 'string' &&
+            validPocketIds.has(s.pocketId) &&
+            typeof s.percent === 'number' &&
+            s.percent > 0
+        );
+      }
+    } catch {
+      parsedSplits = [];
+    }
+
+    const capId =
+      row.capital_pocket_id && pockets.some((p) => p.id === String(row.capital_pocket_id))
+        ? String(row.capital_pocket_id)
+        : (workingPocket?.id ?? null);
+
+    return {
+      userId,
+      server,
+      islandCity: isValidIslandCity(row.island_city) ? row.island_city : DEFAULT_ISLAND_CITY,
+      maxPlots: Math.max(1, Number(row.max_plots) || 16),
+      isPremium: Number(row.is_premium) === 1,
+      capitalPocketId: capId,
+      profitSplits: parsedSplits,
+      discordHarvestPing: Number(row.discord_harvest_ping) === 1,
+      updatedAt: Number(row.updated_at),
+    };
+  }
+
+  saveFarmingSettings(
+    userId: string,
+    server: AlbionServerId,
+    input: {
+      islandCity: IslandCityId;
+      maxPlots: number;
+      isPremium: boolean;
+      capitalPocketId: string | null;
+      profitSplits: ProfitSplitRule[];
+      discordHarvestPing: boolean;
+    }
+  ): FarmingSettingsRecord {
+    const pockets = this.ensureDefaultPockets(userId, server);
+    const validIds = new Set(pockets.map((p) => p.id));
+    const capId =
+      input.capitalPocketId && validIds.has(input.capitalPocketId)
+        ? input.capitalPocketId
+        : null;
+
+    const cleanSplits = (input.profitSplits || [])
+      .filter((s) => s && validIds.has(s.pocketId) && Number(s.percent) > 0)
+      .map((s) => ({
+        pocketId: s.pocketId,
+        percent: Math.min(100, Math.round(Number(s.percent))),
+      }));
+
+    const totalPct = cleanSplits.reduce((acc, s) => acc + s.percent, 0);
+    if (totalPct > 100) {
+      throw new Error('Total Profit Splitter percentage cannot exceed 100%.');
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    this.db
+      .prepare(
+        `
+        INSERT INTO farming_settings (user_id, server, island_city, max_plots, is_premium, capital_pocket_id, profit_split_json, discord_harvest_ping, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user_id, server) DO UPDATE SET
+          island_city = excluded.island_city,
+          max_plots = excluded.max_plots,
+          is_premium = excluded.is_premium,
+          capital_pocket_id = excluded.capital_pocket_id,
+          profit_split_json = excluded.profit_split_json,
+          discord_harvest_ping = excluded.discord_harvest_ping,
+          updated_at = excluded.updated_at
+      `
+      )
+      .run(
+        userId,
+        server,
+        input.islandCity,
+        Math.max(1, Math.min(200, Math.round(input.maxPlots))),
+        input.isPremium ? 1 : 0,
+        capId,
+        JSON.stringify(cleanSplits),
+        input.discordHarvestPing ? 1 : 0,
+        nowSec
+      );
+
+    return this.getFarmingSettings(userId, server);
+  }
+
+  private mapCycleRow(row: Record<string, unknown>): FarmingCycleRecord {
+    return {
+      id: String(row.id),
+      userId: String(row.user_id),
+      server: row.server as AlbionServerId,
+      city: isValidIslandCity(row.city) ? row.city : DEFAULT_ISLAND_CITY,
+      cropId: String(row.crop_id),
+      plotCount: Number(row.plot_count),
+      seedsPlanted: Number(row.seeds_planted),
+      seedsBought: Number(row.seeds_bought),
+      useFocus: Number(row.use_focus) === 1,
+      isPremium: Number(row.is_premium) === 1,
+      capitalPocketId: row.capital_pocket_id ? String(row.capital_pocket_id) : null,
+      seedCostSilver: Number(row.seed_cost_silver),
+      extraCostSilver: Number(row.extra_cost_silver),
+      status: row.status as FarmingCycleStatus,
+      plantedAt: Number(row.planted_at),
+      harvestReadyAt: Number(row.harvest_ready_at),
+      harvestNotifySent: Number(row.harvest_notify_sent) === 1,
+      harvestQty: Number(row.harvest_qty),
+      seedReturned: Number(row.seed_returned),
+      soldQty: Number(row.sold_qty),
+      soldRevenueSilver: Number(row.sold_revenue_silver),
+      keptQty: Number(row.kept_qty),
+      keptEstValueSilver: Number(row.kept_est_value_silver),
+      principalReturnedSilver: Number(row.principal_returned_silver),
+      netCashProfitSilver: Number(row.net_cash_profit_silver),
+      note: row.note ? String(row.note) : null,
+      settledAt:
+        row.settled_at !== null && row.settled_at !== undefined ? Number(row.settled_at) : null,
+    };
+  }
+
+  listFarmingCycles(userId: string, server: AlbionServerId, limit = 60): FarmingCycleRecord[] {
+    const rows = this.db
+      .prepare(
+        `
+        SELECT * FROM farming_cycles
+        WHERE user_id = ? AND server = ?
+        ORDER BY
+          CASE WHEN status != 'SETTLED' THEN 0 ELSE 1 END ASC,
+          planted_at DESC
+        LIMIT ?
+      `
+      )
+      .all(userId, server, limit) as Record<string, unknown>[];
+    return rows.map((r) => this.mapCycleRow(r));
+  }
+
+  getFarmingEscrowAndStockStats(
+    userId: string,
+    server: AlbionServerId
+  ): {
+    activeCropEscrowSilver: number;
+    keptStockValueSilver: number;
+    totalCashProfitSilver: number;
+    activePlotsCount: number;
+  } {
+    const escrowRow = this.db
+      .prepare(
+        `
+        SELECT
+          COALESCE(SUM(seed_cost_silver + extra_cost_silver), 0) AS escrow,
+          COALESCE(SUM(plot_count), 0) AS plots
+        FROM farming_cycles
+        WHERE user_id = ? AND server = ? AND status != 'SETTLED'
+      `
+      )
+      .get(userId, server) as { escrow: number; plots: number };
+
+    const settledRow = this.db
+      .prepare(
+        `
+        SELECT
+          COALESCE(SUM(kept_est_value_silver), 0) AS kept_val,
+          COALESCE(SUM(net_cash_profit_silver), 0) AS cash_profit
+        FROM farming_cycles
+        WHERE user_id = ? AND server = ? AND status = 'SETTLED'
+      `
+      )
+      .get(userId, server) as { kept_val: number; cash_profit: number };
+
+    return {
+      activeCropEscrowSilver: Number(escrowRow.escrow || 0),
+      activePlotsCount: Number(escrowRow.plots || 0),
+      keptStockValueSilver: Number(settledRow.kept_val || 0),
+      totalCashProfitSilver: Number(settledRow.cash_profit || 0),
+    };
+  }
+
+  createFarmingCycle(input: {
+    userId: string;
+    server: AlbionServerId;
+    city: IslandCityId;
+    cropId: string;
+    cropName: string;
+    plotCount: number;
+    seedsBought: number;
+    seedCostSilver: number;
+    extraCostSilver?: number;
+    useFocus: boolean;
+    isPremium: boolean;
+    deductFromPocketId?: string | null;
+    plantedAt?: number;
+    note?: string | null;
+  }): FarmingCycleRecord {
+    const id = crypto.randomUUID();
+    const nowSec =
+      input.plantedAt && input.plantedAt > 0
+        ? Math.floor(input.plantedAt)
+        : Math.floor(Date.now() / 1000);
+    const plots = Math.max(1, Math.round(input.plotCount));
+    const seedsPlanted = plots * 9;
+    const seedsBought = Math.max(0, Math.round(input.seedsBought));
+    const seedCost = Math.max(0, Math.round(input.seedCostSilver));
+    const extraCost = Math.max(0, Math.round(input.extraCostSilver ?? 0));
+    const totalOutlay = seedCost + extraCost;
+    const growHours = input.isPremium ? 22 : 44;
+    const harvestReadyAt = nowSec + growHours * 3600;
+    const pocketId = input.deductFromPocketId || null;
+
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      this.db
+        .prepare(
+          `
+          INSERT INTO farming_cycles (
+            id, user_id, server, city, crop_id, plot_count, seeds_planted, seeds_bought,
+            use_focus, is_premium, capital_pocket_id, seed_cost_silver, extra_cost_silver,
+            status, planted_at, harvest_ready_at, harvest_notify_sent, note
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PLANTED', ?, ?, 0, ?)
+        `
+        )
+        .run(
+          id,
+          input.userId,
+          input.server,
+          input.city,
+          input.cropId,
+          plots,
+          seedsPlanted,
+          seedsBought,
+          input.useFocus ? 1 : 0,
+          input.isPremium ? 1 : 0,
+          pocketId,
+          seedCost,
+          extraCost,
+          nowSec,
+          harvestReadyAt,
+          input.note?.trim() || null
+        );
+
+      if (pocketId && totalOutlay > 0) {
+        this.adjustPocketBalanceInTx({
+          userId: input.userId,
+          server: input.server,
+          pocketId,
+          delta: -totalOutlay,
+          txType: 'crop_plant',
+          cycleId: id,
+          note: `Planted ${plots} plot(s) ${input.cropName} (${input.city})`,
+          nowSec,
+        });
+      }
+
+      this.db.exec('COMMIT;');
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    }
+
+    const row = this.db
+      .prepare('SELECT * FROM farming_cycles WHERE id = ?')
+      .get(id) as Record<string, unknown>;
+    return this.mapCycleRow(row);
+  }
+
+  settleFarmingCycle(input: {
+    userId: string;
+    id: string;
+    cropName: string;
+    harvestQty: number;
+    seedReturned: number;
+    soldQty: number;
+    soldRevenueSilver: number;
+    keptQty: number;
+    keptEstValueSilver: number;
+    applyPocketSettlement: boolean;
+    profitSplits?: ProfitSplitRule[];
+    note?: string | null;
+  }): FarmingCycleRecord {
+    const row = this.db
+      .prepare('SELECT * FROM farming_cycles WHERE id = ? AND user_id = ?')
+      .get(input.id, input.userId) as Record<string, unknown> | undefined;
+    if (!row) {
+      throw new Error('Farming cycle not found.');
+    }
+    const existing = this.mapCycleRow(row);
+    if (existing.status === 'SETTLED') {
+      throw new Error('This farming cycle is already settled.');
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const harvestQty = Math.max(0, Math.round(input.harvestQty));
+    const seedReturned = Math.max(0, Math.round(input.seedReturned));
+    const soldQty = Math.max(0, Math.round(input.soldQty));
+    const soldRevenue = Math.max(0, Math.round(input.soldRevenueSilver));
+    const keptQty = Math.max(0, Math.round(input.keptQty));
+    const keptVal = Math.max(0, Math.round(input.keptEstValueSilver));
+
+    const totalInvested = existing.seedCostSilver + existing.extraCostSilver;
+    // Net cash profit = cash received from raw sales minus cash invested in seeds/fees
+    const netCashProfit = soldRevenue - totalInvested;
+    // Principal that can be returned in cash to the capital pocket (bounded by actual cash received)
+    let principalReturned = 0;
+
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      if (input.applyPocketSettlement) {
+        // 1. Auto-Return Principal to the capital pocket (if linked and pocket still exists)
+        if (existing.capitalPocketId && totalInvested > 0 && soldRevenue > 0) {
+          const capPocket = this.getPocketById(input.userId, existing.capitalPocketId);
+          if (capPocket) {
+            principalReturned = Math.min(soldRevenue, totalInvested);
+            if (principalReturned > 0) {
+              this.adjustPocketBalanceInTx({
+                userId: input.userId,
+                server: existing.server,
+                pocketId: capPocket.id,
+                delta: principalReturned,
+                txType: 'principal_return',
+                cycleId: existing.id,
+                note: `Principal returned from ${existing.plotCount}p ${input.cropName}`,
+                nowSec,
+              });
+            }
+          }
+        }
+
+        // 2. Profit Splitter for positive Net Cash Profit
+        if (netCashProfit > 0) {
+          const splits = (
+            input.profitSplits ??
+            this.getFarmingSettings(input.userId, existing.server).profitSplits
+          ).filter((s) => s.percent > 0);
+
+          const totalPct = splits.reduce((acc, s) => acc + s.percent, 0);
+          if (splits.length > 0 && totalPct <= 100) {
+            const targetTotalSplit = Math.round((netCashProfit * totalPct) / 100);
+            let distributed = 0;
+            const validTargets: Array<{ pocket: VirtualPocketRecord; pct: number }> = [];
+            for (const sp of splits) {
+              const p = this.getPocketById(input.userId, sp.pocketId);
+              if (p && p.server === existing.server) {
+                validTargets.push({ pocket: p, pct: sp.percent });
+              }
+            }
+
+            for (let idx = 0; idx < validTargets.length; idx++) {
+              const item = validTargets[idx];
+              const isLast = idx === validTargets.length - 1;
+              const share = isLast
+                ? Math.max(0, targetTotalSplit - distributed)
+                : Math.floor((netCashProfit * item.pct) / 100);
+              distributed += share;
+              if (share > 0) {
+                this.adjustPocketBalanceInTx({
+                  userId: input.userId,
+                  server: existing.server,
+                  pocketId: item.pocket.id,
+                  delta: share,
+                  txType: 'profit_split',
+                  cycleId: existing.id,
+                  note: `Profit split (${item.pct}%) — ${existing.plotCount}p ${input.cropName}`,
+                  nowSec,
+                });
+              }
+            }
+          }
+        }
+      }
+
+      this.db
+        .prepare(
+          `
+          UPDATE farming_cycles
+          SET
+            status = 'SETTLED',
+            harvest_qty = ?,
+            seed_returned = ?,
+            sold_qty = ?,
+            sold_revenue_silver = ?,
+            kept_qty = ?,
+            kept_est_value_silver = ?,
+            principal_returned_silver = ?,
+            net_cash_profit_silver = ?,
+            note = COALESCE(?, note),
+            settled_at = ?
+          WHERE id = ? AND user_id = ?
+        `
+        )
+        .run(
+          harvestQty,
+          seedReturned,
+          soldQty,
+          soldRevenue,
+          keptQty,
+          keptVal,
+          principalReturned,
+          netCashProfit,
+          input.note?.trim() || null,
+          nowSec,
+          existing.id,
+          input.userId
+        );
+
+      this.db.exec('COMMIT;');
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    }
+
+    const updated = this.db
+      .prepare('SELECT * FROM farming_cycles WHERE id = ?')
+      .get(existing.id) as Record<string, unknown>;
+    return this.mapCycleRow(updated);
+  }
+
+  deleteFarmingCycle(userId: string, id: string, refundPocket = true): boolean {
+    const row = this.db
+      .prepare('SELECT * FROM farming_cycles WHERE id = ? AND user_id = ?')
+      .get(id, userId) as Record<string, unknown> | undefined;
+    if (!row) return false;
+    const cycle = this.mapCycleRow(row);
+    const totalInvested = cycle.seedCostSilver + cycle.extraCostSilver;
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      if (
+        refundPocket &&
+        cycle.status !== 'SETTLED' &&
+        cycle.capitalPocketId &&
+        totalInvested > 0
+      ) {
+        const capPocket = this.getPocketById(userId, cycle.capitalPocketId);
+        if (capPocket) {
+          this.adjustPocketBalanceInTx({
+            userId,
+            server: cycle.server,
+            pocketId: capPocket.id,
+            delta: totalInvested,
+            txType: 'crop_refund',
+            cycleId: cycle.id,
+            note: `Refund canceled cycle (${cycle.plotCount}p ${cycle.cropId})`,
+            nowSec,
+          });
+        }
+      }
+
+      this.db
+        .prepare('DELETE FROM farming_cycles WHERE id = ? AND user_id = ?')
+        .run(id, userId);
+      this.db.exec('COMMIT;');
+      return true;
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    }
+  }
+
+  listDueHarvestNotifyCycles(nowSec: number): FarmingCycleRecord[] {
+    const rows = this.db
+      .prepare(
+        `
+        SELECT * FROM farming_cycles
+        WHERE status = 'PLANTED' AND harvest_notify_sent = 0 AND harvest_ready_at <= ?
+      `
+      )
+      .all(nowSec) as Record<string, unknown>[];
+    return rows.map((r) => this.mapCycleRow(r));
+  }
+
+  markHarvestNotified(id: string): void {
+    this.db
+      .prepare('UPDATE farming_cycles SET harvest_notify_sent = 1 WHERE id = ?')
+      .run(id);
+  }
+
+  getCachedCityPrices(
+    server: AlbionServerId,
+    city: IslandCityId
+  ): { prices: Record<string, AodpCachedPriceEntry>; fetchedAt: number } | null {
+    const row = this.db
+      .prepare('SELECT payload_json, fetched_at FROM aodp_item_price_cache WHERE server = ? AND city = ?')
+      .get(server, city) as { payload_json: string; fetched_at: number } | undefined;
+    if (!row) return null;
+    try {
+      const prices = JSON.parse(row.payload_json) as Record<string, AodpCachedPriceEntry>;
+      return { prices, fetchedAt: Number(row.fetched_at) };
+    } catch {
+      return null;
+    }
+  }
+
+  setCachedCityPrices(
+    server: AlbionServerId,
+    city: IslandCityId,
+    prices: Record<string, AodpCachedPriceEntry>
+  ): number {
+    const nowSec = Math.floor(Date.now() / 1000);
+    this.db
+      .prepare(
+        `
+        INSERT INTO aodp_item_price_cache (server, city, payload_json, fetched_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(server, city) DO UPDATE SET
+          payload_json = excluded.payload_json,
+          fetched_at = excluded.fetched_at
+      `
+      )
+      .run(server, city, JSON.stringify(prices), nowSec);
+    return nowSec;
   }
 
   close(): void {

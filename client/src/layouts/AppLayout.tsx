@@ -7,7 +7,11 @@ import {
   type ThemeMode,
 } from '../types/gold';
 
+export type NavPageId = 'gold' | 'pockets' | 'farming';
+
 interface AppLayoutProps {
+  activePage: NavPageId;
+  onNavigatePage: (page: NavPageId) => void;
   server: AlbionServerId;
   onServerChange: (server: AlbionServerId) => void;
   theme: ThemeMode;
@@ -20,6 +24,8 @@ interface AppLayoutProps {
 }
 
 export function AppLayout({
+  activePage,
+  onNavigatePage,
   server,
   onServerChange,
   theme,
@@ -160,15 +166,29 @@ export function AppLayout({
       <div className="admin-body">
         {/* Metis Modular Sidebar */}
         <aside className={`admin-sidebar ${sidebarOpen ? '' : 'collapsed'}`}>
-          <div className="sidebar-section-label">Economy</div>
+          <div className="sidebar-section-label">Economy &amp; Finance</div>
           <nav className="nav flex-column gap-1">
             <a
-              href="#gold-market"
-              className="nav-link active"
-              onClick={(e) => e.preventDefault()}
+              href="/"
+              className={`nav-link ${activePage === 'gold' ? 'active' : ''}`}
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigatePage('gold');
+              }}
             >
               <i className="bi bi-coin text-warning" />
               <span>Gold Market</span>
+            </a>
+            <a
+              href="/pockets"
+              className={`nav-link ${activePage === 'pockets' ? 'active' : ''}`}
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigatePage('pockets');
+              }}
+            >
+              <i className="bi bi-safe2-fill text-info" />
+              <span>Virtual Pockets</span>
             </a>
             <button
               type="button"
@@ -186,6 +206,17 @@ export function AppLayout({
 
           <div className="sidebar-section-label mt-3">Production</div>
           <nav className="nav flex-column gap-1">
+            <a
+              href="/farming"
+              className={`nav-link ${activePage === 'farming' ? 'active' : ''}`}
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigatePage('farming');
+              }}
+            >
+              <i className="bi bi-flower1 text-success" />
+              <span>Island Farming</span>
+            </a>
             <button
               type="button"
               className="nav-link soon-nav-item w-100 border-0 bg-transparent text-start"

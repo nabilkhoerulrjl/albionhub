@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react';
-import { AppLayout } from './layouts/AppLayout';
+import { AppLayout, type NavPageId } from './layouts/AppLayout';
 import { AuthPage } from './pages/AuthPage';
 import { GoldMarketPage } from './pages/GoldMarketPage';
+import { IslandFarmingPage } from './pages/IslandFarmingPage';
+import { VirtualPocketsPage } from './pages/VirtualPocketsPage';
 import { fetchAuthMe, logoutAccount } from './services/goldApi';
 import type { AlbionServerId, AuthUser, ThemeMode } from './types/gold';
 
 const THEME_STORAGE_KEY = 'albionhub-theme';
 const SERVER_STORAGE_KEY = 'albionhub-server';
 
-type AppRoute = 'dashboard' | 'login' | 'register';
+type AppRoute = 'gold' | 'pockets' | 'farming' | 'login' | 'register';
 
 function getInitialTheme(): ThemeMode {
   const saved = localStorage.getItem(THEME_STORAGE_KEY);
@@ -23,7 +25,14 @@ function getInitialServer(): AlbionServerId {
 function parseRoute(pathname: string): AppRoute {
   if (pathname === '/login') return 'login';
   if (pathname === '/register') return 'register';
-  return 'dashboard';
+  if (pathname === '/pockets') return 'pockets';
+  if (pathname === '/farming') return 'farming';
+  return 'gold';
+}
+
+function routeToPath(route: AppRoute): string {
+  if (route === 'gold') return '/';
+  return `/${route}`;
 }
 
 export function App() {
@@ -36,7 +45,7 @@ export function App() {
   const [route, setRoute] = useState<AppRoute>(() => parseRoute(window.location.pathname));
 
   const navigate = (next: AppRoute) => {
-    const targetPath = next === 'dashboard' ? '/' : `/${next}`;
+    const targetPath = routeToPath(next);
     if (window.location.pathname !== targetPath) {
       window.history.pushState({}, '', targetPath);
     }
@@ -77,17 +86,21 @@ export function App() {
         mode={route}
         googleEnabled={googleEnabled}
         onSwitchMode={(nextMode) => navigate(nextMode)}
-        onBack={() => navigate('dashboard')}
+        onBack={() => navigate('gold')}
         onAuthenticated={(loggedInUser) => {
           setUser(loggedInUser);
-          navigate('dashboard');
+          navigate('gold');
         }}
       />
     );
   }
 
+  const activePage: NavPageId = route;
+
   return (
     <AppLayout
+      activePage={activePage}
+      onNavigatePage={(page) => navigate(page)}
       server={server}
       onServerChange={handleServerChange}
       theme={theme}
@@ -97,13 +110,31 @@ export function App() {
       onOpenAuth={() => navigate('login')}
       onLogout={() => void handleLogout()}
     >
-      <GoldMarketPage
-        server={server}
-        theme={theme}
-        user={user}
-        onRequireAuth={() => navigate('login')}
-        onSseConnectionChange={setSseConnected}
-      />
+      {activePage === 'pockets' ? (
+        <VirtualPocketsPage
+          server={server}
+          user={user}
+          onRequireAuth={() => navigate('login')}
+          onNavigateFarming={() => navigate('farming')}
+          onSseConnectionChange={setSseConnected}
+        />
+      ) : activePage === 'farming' ? (
+        <IslandFarmingPage
+          server={server}
+          user={user}
+          onRequireAuth={() => navigate('login')}
+          onNavigatePockets={() => navigate('pockets')}
+          onSseConnectionChange={setSseConnected}
+        />
+      ) : (
+        <GoldMarketPage
+          server={server}
+          theme={theme}
+          user={user}
+          onRequireAuth={() => navigate('login')}
+          onSseConnectionChange={setSseConnected}
+        />
+      )}
     </AppLayout>
   );
 }
